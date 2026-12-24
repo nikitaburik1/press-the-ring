@@ -56,7 +56,7 @@ function form(register){
 }
 $('register').onclick=()=>form(true)
 $('copyLink').onclick=async()=>{
- const url=new URL('./index.html?both=10',location.href).href
+ const url=new URL('./index.html?both=11',location.href).href
  try{await navigator.clipboard.writeText(url);$('copyLink').textContent='Адрес скопирован'}
  catch{$('address').hidden=false;$('address').value=url;$('address').select()}
 }
@@ -75,6 +75,10 @@ async function start(){
  profile=await get('profile')
  if(profile?.slot===1 && !profile.generation){
   storage=db.createStore('both-first-10','vault')
+  profile=await get('profile')
+ }
+ if(profile?.slot===2 && profile.generation!==11){
+  storage=db.createStore('both-second-11','vault')
   profile=await get('profile')
  }
  if(profile){
@@ -109,7 +113,7 @@ $('auth').onsubmit=async e=>{
  if(!profile){
  identity=new IdentityKeyPair();const pre=new PreKey(1)
  state={identity:b64(identity.serialise()),pre:b64(pre.serialise()),device:b64(random(32)),out:[],seen:[]}
- const p={generation:10,name,salt,bundle:b64(PreKeyBundle.signed(identity,pre).serialise()),pending:true}
+ const p={generation:11,name,salt,bundle:b64(PreKeyBundle.signed(identity,pre).serialise()),pending:true}
  await setMany([['profile',p],await seal('state',state)]);profile=p
  }else{
  try{state=await open('state',await get('state'))}catch{throw Error('Неверный пароль или повреждены данные')}
@@ -117,7 +121,7 @@ $('auth').onsubmit=async e=>{
  }
  const registering=!$('extra').hidden
  let response
- const credentials={version:10,slot:profile.slot||(!registering?1:undefined),name,pass:b64(bits.slice(32)),device:state.device,bundle:profile.bundle,invite:registering?$('invite').value.trim():''}
+ const credentials={version:11,slot:profile.slot||(!registering?1:undefined),name,pass:b64(bits.slice(32)),device:state.device,bundle:profile.bundle,invite:registering?$('invite').value.trim():''}
  $('enter').textContent='Подключаемся…'
  try{
   response=await api('auth',credentials)
@@ -136,8 +140,8 @@ $('auth').onsubmit=async e=>{
  if(response){token=response.token;slot=response.slot;profile.slot=slot;profile.pending=false;await set('profile',profile)}
  else slot=profile.slot
  $('password').value=$('invite').value=''
- if(response&&slot===2&&state.generation!==10){
-  state.pin=null;state.session=null;state.out=[];state.generation=10
+ if(response&&slot===1&&state.generation!==11){
+  state.pin=null;state.session=null;state.out=[];state.generation=11
   await commit()
  }
  if(state.session)session=Session.deserialise(identity,raw(state.session))
@@ -424,7 +428,7 @@ async function sync(verify=false){
  $('heading').textContent='Сверьте код лично';$('hint').textContent='Все восемь групп на ваших экранах должны совпасть. Если есть различия, закройте чат.';$('verify').hidden=false;$('status').textContent='Проверка устройств';return
  }
  state.pin=peer.bundle
- if(slot===2){session=Session.init_from_prekey(identity,bundle);state.pre=null;await queue('hello')}else await commit()
+ if(slot===1){session=Session.init_from_prekey(identity,bundle);state.pre=null;await queue('hello')}else await commit()
  }
  function displayChat(){
  if(session){
@@ -432,7 +436,7 @@ async function sync(verify=false){
  if(!$('pair').hidden||($('bar').hidden&&!rec)){$('pair').hidden=true;$('stream').hidden=false;$('bar').hidden=false;bottom()}
  $('status').textContent=r.typing?'печатает':r.online?'в сети':'не в сети, но думаю о тебе ❤️'
  $('status').classList.toggle('live',!!r.online)
- }else{$('verify').hidden=true;$('digits').textContent='';$('heading').textContent='Код подтверждён';$('hint').textContent='Ждём подтверждения на втором iPhone.'}
+ }else{$('verify').hidden=true;$('digits').textContent='';$('heading').textContent='Код подтверждён';$('hint').textContent='Ждём подтверждения на первом iPhone.'}
  }
  // Restore a verified chat even while the next attachment is being processed.
  displayChat()
