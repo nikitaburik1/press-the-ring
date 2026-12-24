@@ -1,7 +1,7 @@
 const API='https://dvoe-relay-j8m3q.crispember64.chatgpt.site'
 import * as P from '@wireapp/proteus'
 import * as db from 'idb-keyval'
-const storage=db.createStore('dvoe-chat-v1','vault')
+const storage=db.createStore('dvoe-chat-v2','vault')
 const get=k=>db.get(k,storage),set=(k,v)=>db.set(k,v,storage),setMany=rows=>db.setMany(rows,storage),entries=()=>db.entries(storage),del=k=>db.del(k,storage)
 const $=id=>document.getElementById(id),enc=new TextEncoder(),dec=new TextDecoder(),sub=crypto.subtle
 const {IdentityKeyPair,PreKey,PreKeyBundle}=P.keys,{Session}=P.session
@@ -64,7 +64,7 @@ async function start(){
  }).catch(fail))
  profile=await get('profile')
  if(profile){
- if(profile.pending&&(navigator.standalone||matchMedia('(display-mode: standalone)').matches)){
+ if(profile.pending){
  offerAccess('Регистрация не подтверждена','Если уже входил в Safari, скопируй адрес и открой его в обычной вкладке Safari. История и ключ остались там.')
  $('register').textContent='Продолжить регистрацию'
  const retry=document.createElement('button')
@@ -74,10 +74,8 @@ async function start(){
  }else form(false)
  return
  }
- const standalone=navigator.standalone||matchMedia('(display-mode: standalone)').matches
- offerAccess(standalone?'Вход с иконки':'Вход в чат',standalone?
- 'Здесь нет ключа Safari. Если уже регистрировался, скопируй адрес и вставь его в обычную вкладку Safari. Повторно вводить код не нужно.':
- 'В этом браузере нет ключа. Если аккаунт уже создан, открой чат там, где регистрировался. Для нового аккаунта понадобится приглашение.')
+ offerAccess('Новая регистрация','Открой чат с иконки на экране «Домой» и введи новое приглашение. История будет храниться только здесь.');return
+
 }
 start().catch(e=>{ $('accessTitle').textContent='Не удалось открыть хранилище';$('accessHint').textContent=e.message })
 $('auth').onsubmit=async e=>{
@@ -117,8 +115,8 @@ $('auth').onsubmit=async e=>{
  if(state.session)session=Session.deserialise(identity,raw(state.session))
  const history=[]
  for(const [id,v] of await entries())if(id.startsWith('msg'))history.push(await open(id,v))
- history.sort((a,b)=>a.time-b.time).forEach(show)
- $('gate').hidden=true;$('chat').hidden=false;active=true;await sync()
+ peer={name:state.peerName||'Собеседник'};history.sort((a,b)=>a.time-b.time).forEach(show)
+ peer=null;$('gate').hidden=true;$('chat').hidden=false;active=true;beat(true);await sync()
  }catch(err){warn(err)}finally{$('enter').disabled=false}
 }
 function lock(){
@@ -127,31 +125,200 @@ function lock(){
  fetch(API+'/exit',{credentials:'omit',redirect:'error',method:'POST',headers:{'X-Duo':token,'Content-Type':'application/json'},body:'{}',keepalive:true}).catch(()=>{})
  location.reload()
 }
-$('leave').onclick=lock
-document.addEventListener('visibilitychange',()=>{if(document.hidden)lock()})
+
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&!choosing)lock()})
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
+const messages=new Map()
+const kinds={video:'Видеокружок',audio:'Голосовое сообщение',photo:'Фото',clip:'Видео'}
+let target=null,typingUntil=0,beatTime=0,lastTyping=false,viewURL=null
+function beat(force=false){
+ if(!active||document.hidden)return
+ const now=Date.now(),typing=!!rec||typingUntil>now
+ if(!force&&typing===lastTyping&&now-beatTime<(typing?3000:6000))return
+ lastTyping=typing;beatTime=now
+ api('presence',{typing}).catch(()=>{beatTime=0})
+}
+setInterval(()=>beat(),1000)
+function node(tag,cls='',str=''){const e=document.createElement(tag);e.className=cls;e.textContent=str;return e}
+function excerpt(m){return m.kind==='text'?m.value.replace(/\s+/g,' ').slice(0,100):kinds[m.kind]}
+function quote(btn,id){
+ const m=messages.get(id)
+ btn.replaceChildren()
+ btn.disabled=!m
+ if(!m){btn.textContent='Сообщение недоступно';return}
+ btn.append(node('b','',m.mine?'Вы':'@'+peer.name),node('span','',excerpt(m)))
+ btn.onclick=()=>jump(id)
+}
+function jump(id){
+ const el=$(id)
+ if(!el)return
+ const s=$('stream')
+ const dest=s.scrollTop+el.getBoundingClientRect().top-s.getBoundingClientRect().top-(s.clientHeight-el.offsetHeight)/2
+ const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
+ s.scrollTo({top:dest,behavior:reduced?'instant':'smooth'})
+ setTimeout(()=>{
+ el.classList.remove('lit');void el.offsetWidth;el.classList.add('lit')
+ },reduced?0:340)
+}
+function replyTo(id){
+ target=messages.has(id)?id:null
+ $('answer').hidden=!target
+ if(target){quote($('draft'),id);$('line').focus({preventScroll:true})}
+ else $('draft').replaceChildren()
+}
+$('cancelReply').onclick=()=>replyTo(null)
+function drawHeart(id){
+ const e=$(id);if(!e)return
+ const r=state.hearts?.[id]||{}
+ const count=Number(!!r.me)+Number(!!r.peer)
+ const heart=e.querySelector('.heart')
+ heart.hidden=!count;heart.textContent=count>1?'❤️ 2':'❤️'
+ heart.classList.toggle('chosen',!!r.me);e.classList.toggle('liked',!!count)
+}
+function updateHeart(m,mine){
+ if(!messages.has(m.target))return
+ state.hearts??={}
+ const pair=state.hearts[m.target]??={}
+ pair[mine?'me':'peer']=m.on===true
+ drawHeart(m.target)
+}
+function like(id){
+ if(messages.has(id))send('heart',id).catch(warn)
+}
+function linkify(el,str){
+ const re=/(?:https?:\/\/|www\.)[^\s<>"'«»]+/giu
+ let i=0
+ for(const part of str.matchAll(re)){
+  const label=part[0].replace(/[.,;:!?\])]+$/u,'')
+  try{
+   const url=new URL(/^www\./i.test(label)?'https://'+label:label)
+   if(!['http:','https:'].includes(url.protocol))continue
+   const a=node('a','',label);a.href=url.href;a.target='_blank';a.rel='noopener noreferrer'
+   el.append(str.slice(i,part.index),a);i=part.index+label.length
+  }catch{}
+ }
+ el.append(str.slice(i))
+}
+const observer=new IntersectionObserver(items=>{
+ for(const x of items){
+ const v=x.target
+ if(x.isIntersecting&&x.intersectionRatio>.25&&!document.hidden)v.play().catch(()=>{})
+ else{v.muted=true;v.pause()}
+ }
+},{root:$('stream'),threshold:[0,.25,.5]})
+function quiet(except){
+ for(const v of document.querySelectorAll('#stream video,#stream audio')){
+ if(v!==except){if(v.tagName==='VIDEO')v.muted=true;else v.pause()}
+ }
+}
+function inspect(m){
+ quiet()
+ const media=node(m.kind==='photo'?'img':'video')
+ media.src=m.url
+ if(m.kind==='clip'){media.controls=true;media.playsInline=true;media.autoplay=true}
+ $('viewerBody').replaceChildren(media)
+ $('viewer').dataset.id=m.id
+ $('viewer').showModal()
+}
+$('dismiss').onclick=()=>$('viewer').close()
+$('viewer').onclose=()=>$('viewerBody').replaceChildren()
+function gestures(el,m,single){
+ let down,timer,last=0,delay,handled=false
+ el.oncontextmenu=e=>{if(!e.target.closest('a,button')){e.preventDefault();replyTo(m.id)}}
+ el.onpointerdown=e=>{
+ if(!e.isPrimary||e.target.closest('a,button'))return
+ handled=false;down=[e.clientX,e.clientY]
+ timer=setTimeout(()=>{handled=true;replyTo(m.id)},500)
+ }
+ el.onpointermove=e=>{
+ if(!down)return
+ const dx=e.clientX-down[0],dy=e.clientY-down[1]
+ if(Math.hypot(dx,dy)>9)clearTimeout(timer)
+ if(Math.abs(dy)>22)down=null
+ }
+ el.onpointercancel=()=>{clearTimeout(timer);down=null}
+ el.onpointerup=e=>{
+ clearTimeout(timer)
+ if(!down||handled)return
+ const dx=e.clientX-down[0],dy=e.clientY-down[1];down=null
+ if(dx<-44&&Math.abs(dy)<22){replyTo(m.id);return}
+ if(Math.hypot(dx,dy)>12)return
+ const now=Date.now()
+ if(now-last<330){clearTimeout(delay);last=0;like(m.id);return}
+ last=now
+ if(single)delay=setTimeout(single,335)
+ }
+}
 function show(m){
  if(m.expiry&&m.expiry<=Date.now()){del('msg'+m.id);return}
- const el=document.createElement('div');el.className='msg'+(m.mine?' mine':'');el.dataset.expiry=m.expiry;el.id=m.id
- if(m.kind==='text')el.textContent=m.value
- else{
- const media=document.createElement(m.kind==='video'?'video':'audio')
- media.src=URL.createObjectURL(new Blob([raw(m.value)],{type:m.mime}));media.controls=true;media.playsInline=true;media.preload='metadata';el.append(media)
+ const s=$('stream'),stick=s.scrollHeight-s.scrollTop-s.clientHeight<110||m.mine
+ messages.set(m.id,m)
+ const el=node('div','msg'+(m.mine?' mine':''));el.id=m.id
+ if(m.reply){
+ const q=node('button','quote');q.dataset.ref=m.reply;quote(q,m.reply);el.append(q)
  }
- const detail=document.createElement('small');detail.textContent=new Date(m.time).toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit'})+(m.expiry?' · до '+new Date(m.expiry).toLocaleString('ru',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'')
- el.append(detail);$('stream').append(el);bottom()
+ let single
+ if(m.kind==='text')linkify(el,m.value)
+ else{
+ m.url=URL.createObjectURL(new Blob([raw(m.value)],{type:m.mime}))
+ delete m.value
+ if(m.kind==='video'){
+ const v=node('video','round')
+ v.muted=true;v.defaultMuted=true;v.loop=true;v.autoplay=true;v.playsInline=true;v.controls=false;v.disablePictureInPicture=true;v.src=m.url
+ el.append(v);observer.observe(v)
+ single=()=>{quiet(v);if(v.muted){v.currentTime=0;v.muted=false;v.loop=false}else{v.muted=true;v.loop=true};v.play().catch(()=>{v.muted=true;v.play().catch(()=>{})})}
+ v.onended=()=>{v.muted=true;v.loop=true;v.play().catch(()=>{})}
+ }else if(m.kind==='audio'){
+ const a=node('audio');a.src=m.url;a.preload='metadata'
+ const voice=node('div','voice'),icon=node('span','','▶'),time=node('span','','0:00'),meter=node('progress')
+ voice.append(icon,meter,time);el.append(a,voice)
+ function refresh(){
+ const t=Math.floor(a.currentTime||0)
+ time.textContent=Math.floor(t/60)+':'+String(t%60).padStart(2,'0')
+ meter.value=a.currentTime/(a.duration||1);icon.textContent=a.paused?'▶':'Ⅱ'
+ }
+ a.ontimeupdate=a.onpause=a.onplay=refresh;refresh()
+ single=()=>{quiet(a);if(a.paused)a.play().catch(()=>warn('Не удалось воспроизвести запись'));else a.pause()}
+ }else{
+ const pic=node(m.kind==='photo'?'img':'video','attachment')
+ pic.src=m.url
+ if(m.kind==='clip'){pic.muted=true;pic.playsInline=true;pic.preload='metadata';pic.src+='#t=0.1'}
+ el.append(pic);if(m.kind==='clip')el.append(node('span','clipLabel','▶  Видео'))
+ single=()=>inspect(m)
+ }
+ }
+ const detail=node('small','',new Date(m.time).toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit'})+(m.expiry?' · до '+new Date(m.expiry).toLocaleString('ru',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):''))
+ const heart=node('button','heart');heart.onclick=()=>like(m.id)
+ el.append(detail,heart);s.append(el);drawHeart(m.id);gestures(el,m,single)
+ for(const q of s.querySelectorAll('button.quote:disabled'))if(q.dataset.ref===m.id)quote(q,m.id)
+ if(stick)bottom()
 }
 function bottom(){const s=$('stream');s.scrollTop=s.scrollHeight}
-setInterval(()=>{for(const el of [...$('stream').children])if(+el.dataset.expiry&&+el.dataset.expiry<=Date.now()){
- const media=el.querySelector('audio,video');if(media){media.pause();URL.revokeObjectURL(media.src)}
- del('msg'+el.id);el.remove()
-}},500)
+setInterval(()=>{
+ for(const [id,m] of messages){
+ if(!m.expiry||m.expiry>Date.now())continue
+ if($('viewer').dataset.id===id)$('viewer').close()
+ const el=$(id),v=el.querySelector('audio,video')
+ if(v){v.pause();observer.unobserve(v)}
+ if(m.url)URL.revokeObjectURL(m.url)
+ if(target===id)replyTo(null)
+ messages.delete(id);el.remove();del('msg'+id)
+ if(state.hearts)delete state.hearts[id]
+ for(const q of $('stream').querySelectorAll('button.quote'))if(q.dataset.ref===id)quote(q,id)
+ }
+},500)
 async function queue(kind,value='',mime=''){
- const time=Date.now(),ttl=kind==='hello'?0:+$('timer').value
+ const time=Date.now(),ttl=['hello','heart'].includes(kind)?0:+$('timer').value
  const m={kind,value,mime,time,expiry:ttl?time+ttl*1000:0,id:slot+':'+crypto.randomUUID()}
+ if(kind==='heart'){
+ if(!messages.has(value))return
+ m.target=value;m.on=!state.hearts?.[value]?.me;m.expiry=messages.get(value).expiry
+ }else if(target&&kind!=='hello')m.reply=target
  const body=b64(Session.encrypt(session,enc.encode(JSON.stringify(m))).serialise())
  state.out.push({id:m.id,body,expiry:m.expiry})
- await commit(kind==='hello'?null:{...m,mine:true})
+ if(kind==='heart')updateHeart(m,true)
+ await commit(['hello','heart'].includes(kind)?null:{...m,mine:true})
+ if(m.reply)replyTo(null)
 }
 async function receive(item){
  if(!state.seen.includes(item.id)){
@@ -162,21 +329,23 @@ async function receive(item){
  else{next=Session.deserialise(identity,session.serialise());data=await next.decrypt(store,env)}
  if(next.remote_identity.fingerprint()!==PreKeyBundle.deserialise(raw(peer.bundle)).identity_key.fingerprint())throw Error('Ключ не совпадает')
  const m=JSON.parse(dec.decode(data))
- if(m.id!==item.id||!['hello','text','audio','video'].includes(m.kind))throw Error('Ошибка проверки конверта')
+ if(m.id!==item.id||!['hello','text','audio','video','photo','clip','heart'].includes(m.kind))throw Error('Ошибка проверки конверта')
  session=next;state.pre=null;state.seen.push(item.id);state.seen=state.seen.slice(-512)
- await commit(m.kind==='hello'?null:{...m,mine:false})
+ if(m.kind==='heart')updateHeart(m,false)
+ await commit(['hello','heart'].includes(m.kind)?null:{...m,mine:false})
  }
  await api('ack',{id:item.id})
 }
 async function sync(verify=false){
- if(!active||busy)return
+ if(!active)return
+ if(busy){if(verify)setTimeout(()=>sync(true),100);return}
  busy=true
  try{
  const r=await api('poll')
  if(state.pin&&r.peer?.bundle!==state.pin)throw Error('Ключ изменился. Обмен остановлен.')
  if(!r.peer){$('status').textContent='Ожидание регистрации';return}
  if(peer&&peer.bundle!==r.peer.bundle)throw Error('Ключ изменился. Закройте чат.')
- peer=r.peer;$('who').textContent='@'+peer.name
+ peer=r.peer;state.peerName=peer.name;$('who').textContent='@'+peer.name
  if(!state.pin){
  const bundle=PreKeyBundle.deserialise(raw(peer.bundle))
  if(bundle.verify()!=='Valid')throw Error('Недействительная подпись')
@@ -197,21 +366,23 @@ async function sync(verify=false){
  }
  if(session){
  if(!$('pair').hidden){$('pair').hidden=true;$('stream').hidden=false;$('bar').hidden=false;bottom()}
- $('status').textContent=state.out.length?'В очереди · '+state.out.length:'Сквозное шифрование'
+ $('status').textContent=r.typing?'печатает':r.online?'в сети':'не в сети, но думаю о тебе ❤️'
+ $('status').classList.toggle('live',!!r.online)
+ if(r.item||state.out.length)setTimeout(()=>sync(),100)
  }else{$('verify').hidden=true;$('digits').textContent='';$('heading').textContent='Код подтверждён';$('hint').textContent='Ждём подтверждения на первом iPhone.'}
  }catch(e){$('status').textContent='Обмен приостановлен';warn(e)}
  finally{busy=false}
 }
 $('verify').onclick=()=>sync(true)
-setInterval(()=>sync(),3300)
+setInterval(()=>sync(),2100)
 async function send(...args){
  while(busy)await new Promise(r=>setTimeout(r,60))
  if(!active||!session)return
  busy=true
- try{await queue(...args);$('timer').value='0'}finally{busy=false}
+ try{await queue(...args);if(args[0]!=='heart')$('timer').value='0'}finally{busy=false}
  sync()
 }
-$('line').oninput=()=>{$('send').hidden=!$('line').value.trim();$('mic').hidden=$('camera').hidden=!$('send').hidden}
+$('line').oninput=()=>{typingUntil=$('line').value.trim()?Date.now()+4500:0;beat();$('send').hidden=!$('line').value.trim();$('mic').hidden=$('camera').hidden=!$('send').hidden}
 $('compose').onsubmit=async e=>{
  e.preventDefault();const v=$('line').value.trim();if(!v)return
  $('line').value='';$('line').oninput()
@@ -222,13 +393,13 @@ async function record(video){
  if(rec)return
  let stream,tick,discard=false
  try{
- rec=true;stream=await navigator.mediaDevices.getUserMedia({audio:true,video:video?{facingMode:'user',width:480,height:480}:false})
+ rec=true;beat();stream=await navigator.mediaDevices.getUserMedia({audio:true,video:video?{facingMode:'user',width:480,height:480}:false})
  const recorder=new MediaRecorder(stream,{videoBitsPerSecond:650000,audioBitsPerSecond:64000})
  const chunks=[],start=Date.now()
  recorder.ondataavailable=e=>chunks.push(e.data)
  function stop(cancel){discard=cancel;clearInterval(tick);if(recorder.state!=='inactive')recorder.stop()}
  recorder.onstop=async()=>{
- clearInterval(tick);stream.getTracks().forEach(t=>t.stop());$('preview').srcObject=null;rec=false;$('record').hidden=true;$('bar').hidden=false
+ clearInterval(tick);stream.getTracks().forEach(t=>t.stop());$('preview').srcObject=null;rec=false;beat();$('record').hidden=true;$('bar').hidden=false
  if(discard)return
  try{
  const blob=new Blob(chunks)
@@ -240,7 +411,7 @@ async function record(video){
  $('finish').onclick=()=>stop(false);$('cancel').onclick=()=>stop(true)
  recorder.start();$('bar').hidden=true;$('record').hidden=false;$('seconds').textContent='● 0 с · до 60 с'
  tick=setInterval(()=>{const s=Math.floor((Date.now()-start)/1000);$('seconds').textContent='● '+s+' с · до 60 с';if(s>=60)stop(false)},250)
- }catch(e){rec=false;stream?.getTracks().forEach(t=>t.stop());warn('Не удалось начать запись. Проверьте разрешения Safari.')}
+ }catch(e){rec=false;beat();stream?.getTracks().forEach(t=>t.stop());warn('Не удалось начать запись. Проверьте разрешения Safari.')}
 }
 $('mic').onclick=()=>record(false);$('camera').onclick=()=>record(true)
 
@@ -277,3 +448,22 @@ $('paste').onclick=async()=>{
 }
 $('invite').oninput=()=>{$('paste').textContent='Вставить';$('pasteHelp').hidden=true}
 $('invite').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('login').focus()}}
+
+let choosing=false
+$('attach').onclick=()=>{$('options').hidden=!$('options').hidden}
+for(const id of ['file','shoot','film']){
+ const input=$(id)
+ input.oncancel=()=>{choosing=false}
+ input.onclick=()=>{choosing=true;$('options').hidden=true}
+ input.onchange=async()=>{
+ choosing=false
+ const f=input.files[0];input.value=''
+ if(!f)return
+ if(!/^(image\/(jpeg|png|gif|webp|heic|heif|avif)|video\/(mp4|quicktime|webm|x-m4v))$/i.test(f.type))return warn('Выбери фото или видео в поддерживаемом формате')
+ if(!f.size||f.size>8000000)return warn('Выбери файл до 8 МБ или укороти видео')
+ $('attach').disabled=true
+ try{await send(f.type.startsWith('image/')?'photo':'clip',b64(await f.arrayBuffer()),f.type)}
+ catch(e){warn(e)}finally{$('attach').disabled=false}
+ }
+}
+window.addEventListener('focus',()=>{setTimeout(()=>{if(!document.hidden)choosing=false},500)})
