@@ -364,7 +364,7 @@ async function queue(kind,value='',mime=''){
  m.target=value;m.on=!state.hearts?.[value]?.me;m.expiry=messages.get(value).expiry
  }else if(target&&kind!=='hello')m.reply=target
  const body=b64(Session.encrypt(session,enc.encode(JSON.stringify(m))).serialise())
- state.out.push({id:m.id,body,expiry:m.expiry})
+ state.out.push({id:m.id,body,expiry:m.expiry,alert:!['hello','heart'].includes(kind)})
  if(kind==='heart')updateHeart(m,true)
  await commit(['hello','heart'].includes(kind)?null:{...m,mine:true})
  if(m.reply)replyTo(null)
@@ -420,6 +420,7 @@ async function sync(verify=false){
  }
  function displayChat(){
  if(session){
+ if(!preparing)preparePush()
  if(!$('pair').hidden||($('bar').hidden&&!rec)){$('pair').hidden=true;$('stream').hidden=false;$('bar').hidden=false;bottom()}
  $('status').textContent=r.typing?'печатает':r.online?'в сети':'не в сети, но думаю о тебе ❤️'
  $('status').classList.toggle('live',!!r.online)
@@ -626,3 +627,51 @@ for(const id of ['file','shoot','film']){
  }
 }
 window.addEventListener('focus',()=>{setTimeout(()=>{if(!document.hidden)choosing=false},500)})
+
+// No notification request until the user explicitly taps the bell.
+const pushKey='BAmhEdvellvkfufPYU_ak2BgBUQdqlpmYN36OmVJxijh1_VTbyX3GhOornwsG9xekJZWm5V-npuYjv-0t2WMnh0'
+let pushRegistration,subscribed=false,preparing=false
+const bell=$('bell')
+function displayBell(enabled){
+ subscribed=enabled
+ bell.setAttribute('aria-pressed',String(enabled))
+ const label=enabled?'Выключить уведомления':'Включить уведомления'
+ bell.setAttribute('aria-label',label);bell.title=label
+}
+async function preparePush(){
+ if(preparing||!token||!active||!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window))return
+ preparing=true
+ try{
+  await navigator.serviceWorker.register('./push.js',{scope:'./',updateViaCache:'none'})
+  pushRegistration=await navigator.serviceWorker.ready
+  const sub=await pushRegistration.pushManager.getSubscription()
+  for(const item of await pushRegistration.getNotifications({tag:'both-message'}))item.close()
+  if(sub&&Notification.permission==='granted'){
+    await api('push',{subscription:sub.toJSON()})
+    displayBell(true)
+  }else if(Notification.permission==='denied')await api('push',{subscription:null})
+ }catch{preparing=false}
+}
+bell.onclick=async()=>{
+ if(!pushRegistration){
+  preparing=false;preparePush()
+  return warn('На iPhone открой both с иконки на экране «Домой». Если уже открыл, повтори через несколько секунд.')
+ }
+ if(!active||!token)return warn('Нет соединения с сервером')
+ bell.disabled=true
+ try{
+  if(subscribed){
+   const sub=await pushRegistration.pushManager.getSubscription()
+   await api('push',{subscription:null})
+   if(sub)await sub.unsubscribe()
+   displayBell(false);warn('Уведомления выключены')
+   return
+  }
+  if(Notification.permission==='denied')return warn('Разреши уведомления для both в настройках iPhone.')
+  const appKey=new Uint8Array(raw(pushKey.replace(/-/g,'+').replace(/_/g,'/')))
+  const sub=await pushRegistration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:appKey})
+  await api('push',{subscription:sub.toJSON()})
+  displayBell(true);warn('Уведомления включены. Текст сообщения скрыт.')
+ }catch(e){warn(e.name==='NotAllowedError'?'Разреши уведомления для both в настройках устройства.':'Не удалось изменить уведомления. Попробуй ещё раз.')}
+ finally{bell.disabled=false}
+}

@@ -60,3 +60,8 @@ main:has(#gate:not([hidden])){height:auto;min-height:100dvh;overflow:visible}
 .cameraMode #finish{grid-row:3;grid-column:3;justify-self:start;background:white;color:#583cb5;padding:13px 10px}
 #record:not(.cameraMode){position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:min(92vw,350px);box-shadow:0 8px 55px #3a28753d;z-index:3}
 #record:not(.cameraMode) #seconds{width:100%;text-align:center}
+#chat header{position:relative;padding-inline:48px}
+#bell{position:absolute;right:5px;bottom:6px;display:grid;place-items:center;background:transparent;color:#706b85;padding:11px}
+#bell svg{width:21px;height:21px;stroke-linecap:round;stroke-linejoin:round}
+#bell[aria-pressed=true]{color:#6046c6}
+#bell[aria-pressed=true] .off{display:none}
