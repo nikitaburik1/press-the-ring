@@ -1,7 +1,7 @@
 const API='https://dvoe-relay-j8m3q.crispember64.chatgpt.site'
 import * as P from '@wireapp/proteus'
 import * as db from 'idb-keyval'
-const storage=db.createStore('dvoe-chat-v2','vault')
+const storage=db.createStore('both-chat-v3','vault')
 const get=k=>db.get(k,storage),set=(k,v)=>db.set(k,v,storage),setMany=rows=>db.setMany(rows,storage),entries=()=>db.entries(storage),del=k=>db.del(k,storage)
 const $=id=>document.getElementById(id),enc=new TextEncoder(),dec=new TextDecoder(),sub=crypto.subtle
 const {IdentityKeyPair,PreKey,PreKeyBundle}=P.keys,{Session}=P.session
@@ -62,6 +62,11 @@ async function start(){
  if(!lock){fail(Error('Закрой другую вкладку чата и обнови страницу'));return}
  exclusive=true;ok();await new Promise(()=>{})
  }).catch(fail))
+ // Retire only the former Dvoe vault, never the other GitHub Pages databases.
+ if(!await get('v2-retired')){
+  await db.clear(db.createStore('dvoe-chat-v2','vault'))
+  await set('v2-retired',true)
+ }
  profile=await get('profile')
  if(profile){
  if(profile.pending){
@@ -101,7 +106,7 @@ $('auth').onsubmit=async e=>{
  const registering=!$('extra').hidden
  let response
  try{
-  response=await api('auth',{slot:profile.slot||(!registering?1:undefined),name,pass:b64(bits.slice(32)),device:state.device,bundle:profile.bundle,invite:registering?$('invite').value.trim():''})
+  response=await api('auth',{version:6,slot:profile.slot||(!registering?1:undefined),name,pass:b64(bits.slice(32)),device:state.device,bundle:profile.bundle,invite:registering?$('invite').value.trim():''})
  }catch(e){
   if(e.status!==403)throw e
   if(!profile.pending)throw Error('Сервер не подтвердил ключ устройства. Не очищай данные браузера.')
@@ -199,16 +204,24 @@ function linkify(el,str){
  }
  el.append(str.slice(i))
 }
+function resumeRounds(){
+ if(rec||document.hidden||document.querySelector('.watching'))return
+ for(const video of document.querySelectorAll('.round'))if(video.getBoundingClientRect().bottom>0&&video.getBoundingClientRect().top<innerHeight)video.play().catch(()=>{})
+}
 const observer=new IntersectionObserver(items=>{
  for(const x of items){
  const v=x.target
- if(x.isIntersecting&&x.intersectionRatio>.25&&!document.hidden)v.play().catch(()=>{})
- else{v.muted=true;v.pause()}
+ if(x.isIntersecting&&x.intersectionRatio>.25&&!document.hidden){if(!rec&&(!document.querySelector('.watching')||v.closest('.watching')))v.play().catch(()=>{});else v.pause()}
+ else{shrink(v);v.pause()}
  }
 },{root:$('stream'),threshold:[0,.25,.5]})
+function shrink(v){
+ v.muted=true;v.loop=true
+ if(v.closest('.watching')){v.closest('.msg').classList.remove('watching');requestAnimationFrame(resumeRounds)}
+}
 function quiet(except){
  for(const v of document.querySelectorAll('#stream video,#stream audio')){
- if(v!==except){if(v.tagName==='VIDEO')v.muted=true;else v.pause()}
+ if(v!==except){if(v.classList.contains('round'))shrink(v);else v.pause()}
  }
 }
 function inspect(m){
@@ -266,8 +279,19 @@ function show(m){
  const v=node('video','round')
  v.muted=true;v.defaultMuted=true;v.loop=true;v.autoplay=true;v.playsInline=true;v.controls=false;v.disablePictureInPicture=true;v.src=m.url
  el.append(v);observer.observe(v)
- single=()=>{quiet(v);if(v.muted){v.currentTime=0;v.muted=false;v.loop=false}else{v.muted=true;v.loop=true};v.play().catch(()=>{v.muted=true;v.play().catch(()=>{})})}
- v.onended=()=>{v.muted=true;v.loop=true;v.play().catch(()=>{})}
+ single=()=>{
+  if(!v.isConnected)return
+  if(el.classList.contains('watching')){shrink(v);return}
+  quiet(v)
+  el.classList.add('watching')
+  for(const other of document.querySelectorAll('.round'))if(other!==v)other.pause()
+  v.currentTime=0;v.loop=false;v.muted=false
+  v.play().catch(()=>{shrink(v);v.play().catch(()=>{})})
+  const center=()=>{if(el.classList.contains('watching'))el.scrollIntoView({block:'center',behavior:'instant'})}
+  requestAnimationFrame(center)
+  setTimeout(center,235)
+ }
+ v.onended=()=>{shrink(v);v.play().catch(()=>{})}
  }else if(m.kind==='audio'){
  const a=node('audio');a.src=m.url;a.preload='metadata'
  const voice=node('div','voice'),icon=node('span','','▶'),time=node('span','','0:00'),meter=node('progress')
@@ -402,29 +426,114 @@ $('compose').onsubmit=async e=>{
  try{await send('text',v)}catch(err){warn(err)}
 }
 let rec
+const release=stream=>stream?.getTracks().forEach(t=>t.stop())
 async function record(video){
- if(rec)return
- let stream,tick,discard=false
- try{
- rec=true;beat();stream=await navigator.mediaDevices.getUserMedia({audio:true,video:video?{facingMode:'user',width:480,height:480}:false})
- const recorder=new MediaRecorder(stream,{videoBitsPerSecond:650000,audioBitsPerSecond:64000})
- const chunks=[],start=Date.now()
- recorder.ondataavailable=e=>chunks.push(e.data)
- function stop(cancel){discard=cancel;clearInterval(tick);if(recorder.state!=='inactive')recorder.stop()}
- recorder.onstop=async()=>{
- clearInterval(tick);stream.getTracks().forEach(t=>t.stop());$('preview').srcObject=null;rec=false;beat();$('record').hidden=true;$('bar').hidden=false
- if(discard)return
- try{
- const blob=new Blob(chunks)
- if(!blob.size||blob.size>8000000)throw Error('Запись должна быть от 1 байта до 8 МБ')
- await send(video?'video':'audio',b64(await blob.arrayBuffer()),chunks[0].type||recorder.mimeType)
- }catch(e){warn(e)}
+ if(rec||!active)return
+ const preview=$('preview'),flip=$('flip'),panel=$('record')
+ let source,feed,output,recorder,tick,frame,canvas,ctx,closing=false,closed=false,front=true,discard=false,switching=false
+ const chunks=[]
+ const constraints=mode=>({facingMode:mode,width:{ideal:640},height:{ideal:480},frameRate:{ideal:24,max:30}})
+ function paint(){
+  const w=preview.videoWidth,h=preview.videoHeight,d=Math.min(w,h)
+  if(preview.readyState<2||!d)return
+  ctx.setTransform(front?-1:1,0,0,1,front?480:0,0)
+  ctx.drawImage(preview,(w-d)/2,(h-d)/2,d,d,0,0,480,480)
  }
- $('preview').hidden=!video;if(video)$('preview').srcObject=stream
- $('finish').onclick=()=>stop(false);$('cancel').onclick=()=>stop(true)
- recorder.start();$('bar').hidden=true;$('record').hidden=false;$('seconds').textContent='● 0 с · до 60 с'
- tick=setInterval(()=>{const s=Math.floor((Date.now()-start)/1000);$('seconds').textContent='● '+s+' с · до 60 с';if(s>=60)stop(false)},250)
- }catch(e){rec=false;beat();stream?.getTracks().forEach(t=>t.stop());warn('Не удалось начать запись. Проверьте разрешения Safari.')}
+ function cleanup(){
+  if(closed)return
+  closed=true;closing=true;clearInterval(tick);clearInterval(frame)
+  release(feed);release(output);release(source);preview.srcObject=null
+  panel.hidden=true;$('bar').hidden=false;rec=false;beat()
+  for(const v of document.querySelectorAll('.round'))if(v.getBoundingClientRect().bottom>0&&v.getBoundingClientRect().top<innerHeight)v.play().catch(()=>{})
+ }
+ function stop(cancel){
+  if(closing)return
+  closing=true;discard=cancel;clearInterval(tick)
+  flip.disabled=$('finish').disabled=$('cancel').disabled=true
+  if(video&&!cancel){paint();output.getVideoTracks()[0]?.requestFrame?.()}
+  if(recorder.state!=='inactive')recorder.stop()
+ }
+ async function useCamera(stream,wantFront){
+  if(closing){release(stream);return}
+  feed=stream
+  const side=feed.getVideoTracks()[0].getSettings().facingMode
+  front=side?side!=='environment':wantFront
+  preview.classList.toggle('rear',!front)
+  preview.srcObject=feed
+  await preview.play()
+  if(closing)return
+  paint()
+  flip.setAttribute('aria-label',front?'Переключить на основную камеру':'Переключить на селфи')
+ }
+ async function change(){
+  if(switching||closing)return
+  const previous=front
+  switching=true;flip.disabled=true
+  release(feed)
+  async function connect(which,strict=true){
+   const facing=which?'user':'environment'
+   const incoming=await navigator.mediaDevices.getUserMedia({video:constraints(strict?{exact:facing}:{ideal:facing}),audio:false})
+   await useCamera(incoming,which)
+  }
+  try{await connect(!previous)}
+  catch{
+   if(!closing){
+    release(feed)
+    try{await connect(previous,false);warn('Вторая камера недоступна. Запись продолжается.')}
+    catch{if(!closing){warn('Камера недоступна. Запись отменена.');stop(true)}}
+   }
+  }finally{switching=false;if(!closing)flip.disabled=false}
+ }
+ try{
+  rec=true;beat();quiet()
+  for(const v of document.querySelectorAll('.round'))v.pause()
+  $('line').blur()
+  source=await navigator.mediaDevices.getUserMedia({audio:true,video:video?constraints('user'):false})
+  if(!active||document.hidden){cleanup();return}
+  $('bar').hidden=true;panel.hidden=false;panel.classList.toggle('cameraMode',video)
+  preview.hidden=flip.hidden=!video
+  $('seconds').textContent='Подключение…'
+  flip.disabled=$('finish').disabled=true;$('cancel').disabled=false
+  $('cancel').onclick=()=>recorder?stop(true):cleanup()
+  if(video){
+   canvas=document.createElement('canvas');canvas.width=canvas.height=480
+   ctx=canvas.getContext('2d',{alpha:false})
+   await useCamera(new MediaStream(source.getVideoTracks()),true)
+   if(closed)return
+   // The recorder keeps one video track and one microphone track across camera changes.
+   output=canvas.captureStream(24)
+   output.addTrack(source.getAudioTracks()[0])
+   frame=setInterval(paint,1000/24)
+   flip.onclick=change
+  }else output=source
+  const mp4=video?'video/mp4':'audio/mp4'
+  const opts={audioBitsPerSecond:64000}
+  if(video)opts.videoBitsPerSecond=650000
+  if(MediaRecorder.isTypeSupported(mp4))opts.mimeType=mp4
+  recorder=new MediaRecorder(output,opts)
+  recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)}
+  recorder.onerror=()=>{discard=true;cleanup();warn('Запись прервалась. Попробуй ещё раз.')}
+  recorder.onstop=async()=>{
+   const publish=closing&&!discard&&!closed
+   cleanup()
+   if(!publish)return
+   try{
+    const blob=new Blob(chunks)
+    if(!blob.size||blob.size>8000000)throw Error('Запись пустая или превышает 8 МБ')
+    await send(video?'video':'audio',b64(await blob.arrayBuffer()),chunks[0].type||recorder.mimeType)
+   }catch(e){warn(e)}
+  }
+  $('finish').onclick=()=>stop(false)
+  recorder.start()
+  const start=performance.now()
+  $('seconds').textContent='● 0:00 / 1:00'
+  flip.disabled=$('finish').disabled=false
+  tick=setInterval(()=>{
+   const s=Math.floor((performance.now()-start)/1000)
+   $('seconds').textContent='● 0:'+String(s).padStart(2,'0')+' / 1:00'
+   if(s>=60)stop(false)
+  },250)
+ }catch(e){cleanup();warn('Не удалось начать запись. Проверь разрешения камеры и микрофона.')}
 }
 $('mic').onclick=()=>record(false);$('camera').onclick=()=>record(true)
 
