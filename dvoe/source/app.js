@@ -14,7 +14,7 @@ async function api(path,data={}){
  const r=await fetch(API+'/'+path,{credentials:'omit',redirect:'error',method:'POST',headers:{'Content-Type':'application/json','X-Duo':token||''},body:JSON.stringify(data),signal:AbortSignal.timeout(30000)})
  if(r.status===401)location.reload()
  if(!r.headers.get('content-type')?.includes('application/json'))throw Error('Сервер сообщений недоступен')
- const v=await r.json();if(!r.ok)throw Error('Запрос отклонён. Проверь код и логин.');return v
+ const v=await r.json();if(!r.ok)throw Object.assign(Error('Сервер отклонил запрос'),{status:r.status});return v
 }
 async function seal(id,value){
  const iv=random(12)
@@ -28,22 +28,63 @@ async function commit(msg){
  try{await setMany(rows)}catch{active=false;alert('Не удалось сохранить данные. Проверьте свободное место.');location.reload();throw Error('Ошибка записи')}
  if(msg)show(msg)
 }
+function offerAccess(title,hint){
+ $('auth').hidden=true
+ $('access').hidden=false
+ $('accessTitle').textContent=title
+ $('accessHint').textContent=hint
+ $('copyLink').hidden=false
+ $('register').hidden=false
+ $('info').hidden=true
+}
+function form(register){
+ $('access').hidden=true
+ $('auth').hidden=false
+ $('info').hidden=false
+ $('extra').hidden=!register
+ $('invite').required=register
+ $('login').value=profile?.name||''
+ $('login').readOnly=!!profile
+ $('enter').textContent=register?'Создать аккаунт':'Войти'
+ $('password').autocomplete=register?'new-password':'current-password'
+ if(!register)$('info').textContent=profile.pending?'Проверим, завершилась ли регистрация с этим ключом. Код не нужен.':'Ключ сохранён здесь. Для входа нужен только пароль.'
+}
+$('register').onclick=()=>form(true)
+$('copyLink').onclick=async()=>{
+ const url=new URL('./',location.href).href
+ try{await navigator.clipboard.writeText(url);$('copyLink').textContent='Адрес скопирован'}
+ catch{$('address').hidden=false;$('address').value=url;$('address').select()}
+}
 async function start(){
  if(!sub||!navigator.locks)throw Error('Откройте сайт через HTTPS в обновлённом Safari')
  await P.init()
- navigator.locks.request('duo',{ifAvailable:true},async lock=>{
- if(!lock){$('enter').disabled=true;return warn('Закройте другую вкладку чата и обновите страницу')}
- exclusive=true;await new Promise(()=>{})
- })
+ await new Promise((ok,fail)=>navigator.locks.request('duo',{ifAvailable:true},async lock=>{
+ if(!lock){fail(Error('Закрой другую вкладку чата и обнови страницу'));return}
+ exclusive=true;ok();await new Promise(()=>{})
+ }).catch(fail))
  profile=await get('profile')
- if(profile&&!profile.pending){$('login').value=profile.name;$('extra').hidden=true;$('invite').required=false;$('enter').textContent='Войти'}
+ if(profile){
+ if(profile.pending&&(navigator.standalone||matchMedia('(display-mode: standalone)').matches)){
+ offerAccess('Регистрация не подтверждена','Если уже входил в Safari, скопируй адрес и открой его в обычной вкладке Safari. История и ключ остались там.')
+ $('register').textContent='Продолжить регистрацию'
+ const retry=document.createElement('button')
+ retry.textContent='Проверить ключ этой иконки'
+ retry.onclick=()=>form(false)
+ $('access').append(retry)
+ }else form(false)
+ return
+ }
+ const standalone=navigator.standalone||matchMedia('(display-mode: standalone)').matches
+ offerAccess(standalone?'Вход с иконки':'Вход в чат',standalone?
+ 'Здесь нет ключа Safari. Если уже регистрировался, скопируй адрес и вставь его в обычную вкладку Safari. Повторно вводить код не нужно.':
+ 'В этом браузере нет ключа. Если аккаунт уже создан, открой чат там, где регистрировался. Для нового аккаунта понадобится приглашение.')
 }
-start().catch(warn)
+start().catch(e=>{ $('accessTitle').textContent='Не удалось открыть хранилище';$('accessHint').textContent=e.message })
 $('auth').onsubmit=async e=>{
  e.preventDefault();if(!exclusive)return
  $('enter').disabled=true
  try{
- if(!profile&&!/^[A-Za-z0-9_-]{32}$/.test($('invite').value.trim()))throw Error('Вставь один полный код приглашения')
+ if(!$('extra').hidden&&!/^[A-Za-z0-9_-]{32}$/.test($('invite').value.trim()))throw Error('Вставь один полный код приглашения')
  const name=$('login').value.toLowerCase(),password=$('password').value
  if(profile&&profile.name!==name)throw Error('Используй логин, с которым начал регистрацию на этом устройстве')
  const salt=profile?.salt||random(24)
@@ -59,7 +100,18 @@ $('auth').onsubmit=async e=>{
  try{state=await open('state',await get('state'))}catch{throw Error('Неверный пароль или повреждены данные')}
  identity=IdentityKeyPair.deserialise(raw(state.identity))
  }
- const response=await api('auth',{slot:profile.slot,name,pass:b64(bits.slice(32)),device:state.device,bundle:profile.bundle,invite:$('invite').value.trim()})
+ const registering=!$('extra').hidden
+ let response
+ try{
+  response=await api('auth',{slot:profile.slot||(!registering?1:undefined),name,pass:b64(bits.slice(32)),device:state.device,bundle:profile.bundle,invite:registering?$('invite').value.trim():''})
+ }catch(e){
+  if(e.status!==403)throw e
+  if(!profile.pending)throw Error('Сервер не подтвердил ключ устройства. Не очищай данные браузера.')
+  $('password').value=''
+  offerAccess('Вход не подтверждён','Если уже общался в Safari, открой тот же адрес в Safari. Использованное приглашение не переносит ключ. Если регистрация ещё не состоялась, проверь код и логин.')
+  $('register').textContent='Продолжить регистрацию'
+  return
+ }
  token=response.token;slot=response.slot;profile.slot=slot;profile.pending=false;await set('profile',profile)
  $('password').value=$('invite').value=''
  if(state.session)session=Session.deserialise(identity,raw(state.session))

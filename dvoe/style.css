@@ -18,3 +18,4 @@ main:has(#gate:not([hidden])){height:auto;min-height:100dvh;overflow:visible}
  #auth{padding:16px}
  #gate:focus-within{padding-bottom:max(78vh,420px)}
 }
+#access{margin:0 auto}#access h2{margin:0 0 12px;font-size:21px}#access button{width:100%;margin-top:7px;font-size:15px}#access button:not(#copyLink){background:#eee9ff;color:#4c32ad}#address{margin-top:10px}
