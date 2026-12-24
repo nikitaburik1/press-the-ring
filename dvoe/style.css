@@ -65,3 +65,10 @@ main:has(#gate:not([hidden])){height:auto;min-height:100dvh;overflow:visible}
 #bell svg{width:21px;height:21px;stroke-linecap:round;stroke-linejoin:round}
 #bell[aria-pressed=true]{color:#6046c6}
 #bell[aria-pressed=true] .off{display:none}
+
+.brand{display:flex;align-items:center;justify-content:center;position:relative}
+#refresh{position:absolute;right:0;display:inline-flex;align-items:center;gap:5px;padding:0 10px;min-height:44px;background:#ffffffb8;border:1px solid #fff;color:#5135b5;border-radius:22px;text-decoration:none;font-size:14px;font-weight:600;touch-action:manipulation}
+#refresh:active{background:#e8e0ff}#refresh[aria-busy=true] svg{animation:refreshSpin 1s linear infinite}
+#refreshNote{margin:10px 0 0;font-size:14px;color:#5135b5}
+@keyframes refreshSpin{to{transform:rotate(360deg)}}
+@media(max-width:350px){#refresh{padding:0 6px;font-size:13px}.brand img{width:46px}}

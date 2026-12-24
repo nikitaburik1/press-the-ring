@@ -10,6 +10,35 @@ const raw=s=>Uint8Array.from(atob(s),x=>x.charCodeAt(0)).buffer
 const random=n=>crypto.getRandomValues(new Uint8Array(n))
 let token,slot,key,state,identity,profile,peer,session,exclusive,toast,busy=false,active=false
 function warn(e){$('error').hidden=false;$('error').textContent=e.message||String(e);clearTimeout(toast);toast=setTimeout(()=>$('error').hidden=true,6000)}
+function updateNote(message){
+ $('refreshNote').hidden=false
+ $('refreshNote').textContent=message
+ $('refresh').scrollIntoView({block:'nearest'})
+}
+$('refresh').onclick=async e=>{
+ e.preventDefault()
+ const link=$('refresh')
+ if(link.hasAttribute('aria-busy'))return
+ if($('enter').disabled){updateNote('Дождись завершения входа и повтори.');return}
+ link.setAttribute('aria-busy','true')
+ $('enter').disabled=true
+ const url=new URL(link.href)
+ url.searchParams.set('reload',Date.now())
+ try{
+  updateNote('Проверяем обновления…')
+  const page=await fetch(url,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)})
+  if(!page.ok||!(await page.text()).includes('id="gate"'))throw Error()
+  location.replace(url.href)
+ }catch{
+  link.removeAttribute('aria-busy')
+  $('enter').disabled=false
+  updateNote('Не удалось обновить. Проверь интернет и нажми ещё раз.')
+ }
+}
+if(new URLSearchParams(location.search).has('reload')){
+ updateNote('Приложение обновлено · версия 12')
+ history.replaceState(null,'',location.pathname+'?both=12')
+}
 async function api(path,data={}){
  let r
  try{
@@ -18,8 +47,9 @@ async function api(path,data={}){
  throw Object.assign(Error('Сервер чата не отвечает. Проверь подключение или попробуй другую сеть.'),{offline:true})
  }
  if(r.status===401)location.reload()
+ if(r.status===409){document.activeElement?.blur();updateNote('Доступна новая версия. Нажми «Обновить».');throw Error('Нажми «Обновить» рядом с логотипом both')}
  if(!r.headers.get('content-type')?.includes('application/json'))throw Error('Сервер сообщений недоступен')
- const v=await r.json();if(r.status===409)throw Error('Обнови страницу both');if(!r.ok)throw Object.assign(Error('Сервер отклонил запрос'),{status:r.status});return v
+ const v=await r.json();if(!r.ok)throw Object.assign(Error('Сервер отклонил запрос'),{status:r.status});return v
 }
 async function seal(id,value){
  const iv=random(12)
@@ -56,7 +86,7 @@ function form(register){
 }
 $('register').onclick=()=>form(true)
 $('copyLink').onclick=async()=>{
- const url=new URL('./index.html?both=11',location.href).href
+ const url=new URL('./index.html?both=12',location.href).href
  try{await navigator.clipboard.writeText(url);$('copyLink').textContent='Адрес скопирован'}
  catch{$('address').hidden=false;$('address').value=url;$('address').select()}
 }
