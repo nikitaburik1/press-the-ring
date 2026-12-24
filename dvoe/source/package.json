@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "",
   "scripts": {
-    "build": "esbuild app.js --bundle --external:crypto --minify --outfile=../app.js"
+    "build": "node build.cjs"
   },
   "keywords": [],
   "author": "",

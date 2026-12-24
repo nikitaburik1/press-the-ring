@@ -322,6 +322,7 @@ async function queue(kind,value='',mime=''){
 }
 async function receive(item){
  if(!state.seen.includes(item.id)){
+ if(typeof item.body!=='string'||item.body.length>15800000)throw Error('Некорректный размер вложения')
  const env=P.message.Envelope.deserialise(raw(item.body))
  const store={load_prekey:async id=>id===1&&state.pre?PreKey.deserialise(raw(state.pre)):undefined,delete_prekey:async id=>id}
  let data,next
@@ -358,18 +359,30 @@ async function sync(verify=false){
  state.pin=peer.bundle
  if(slot===1){session=Session.init_from_prekey(identity,bundle);state.pre=null;await queue('hello')}else await commit()
  }
- if(r.item)await receive(r.item)
+ function displayChat(){
+ if(session){
+ if(!$('pair').hidden){$('pair').hidden=true;$('stream').hidden=false;$('bar').hidden=false;bottom()}
+ $('status').textContent=r.typing?'печатает':r.online?'в сети':'не в сети, но думаю о тебе ❤️'
+ $('status').classList.toggle('live',!!r.online)
+ }else{$('verify').hidden=true;$('digits').textContent='';$('heading').textContent='Код подтверждён';$('hint').textContent='Ждём подтверждения на первом iPhone.'}
+ }
+ // Restore a verified chat even while the next attachment is being processed.
+ displayChat()
+ if(r.item){
+  try{await receive(r.item)}
+  catch(e){
+   if(!session){$('heading').textContent='Не удалось принять сообщение';$('hint').textContent='Оно осталось в очереди. Повторяем попытку.'}
+   if(e.message==='Field too long')throw Error('Слишком большое вложение. Сообщение сохранено в очереди.')
+   throw e
+  }
+  displayChat()
+ }
  if(state.out.length){
  const packet=state.out[0]
  if(!packet.expiry||packet.expiry>Date.now())await api('send',packet)
  state.out.shift();await commit()
  }
- if(session){
- if(!$('pair').hidden){$('pair').hidden=true;$('stream').hidden=false;$('bar').hidden=false;bottom()}
- $('status').textContent=r.typing?'печатает':r.online?'в сети':'не в сети, но думаю о тебе ❤️'
- $('status').classList.toggle('live',!!r.online)
  if(r.item||state.out.length)setTimeout(()=>sync(),100)
- }else{$('verify').hidden=true;$('digits').textContent='';$('heading').textContent='Код подтверждён';$('hint').textContent='Ждём подтверждения на первом iPhone.'}
  }catch(e){$('status').textContent='Обмен приостановлен';warn(e)}
  finally{busy=false}
 }
