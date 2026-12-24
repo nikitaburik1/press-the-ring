@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Тест реакции</title>
+<style>
+*{box-sizing:border-box}
+body{margin:auto;max-width:1100px;background:#101114;color:white;font-family:system-ui,sans-serif;padding:16px;user-select:none;-webkit-user-select:none}
+header{display:flex;align-items:center;justify-content:space-between;margin:4px 2px 18px}
+h1{font-size:21px;margin:0;letter-spacing:-.7px}
+#reset{background:#25262b;color:#ccc;border:0;border-radius:12px;padding:10px 15px;cursor:pointer}
+#pad{width:100%;height:calc(100vh - 185px);height:calc(100dvh - 185px);min-height:240px;border:0;border-radius:30px;background:#6554ee;color:white;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;cursor:pointer;touch-action:none;-webkit-tap-highlight-color:transparent;font-family:inherit;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
+#icon{font-size:70px;line-height:1}
+#title{font-size:clamp(34px,8vw,72px);font-weight:800;letter-spacing:-1.6px}
+#hint{font-size:16px;opacity:.92;max-width:290px;line-height:1.5}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:16px}
+.stat{background:#1d1e23;border-radius:18px;padding:15px 4px;text-align:center}
+.stat small{color:#aaaab8;font-size:12px}
+.stat strong{display:block;font-size:clamp(17px,4vw,25px);margin-top:7px}
+#best{color:#55e99c}
+@media(max-height:500px){#icon{display:none}#pad{min-height:155px;gap:5px}#title{font-size:36px}.stat{padding:7px 2px}}
+</style>
+<header><h1>⚡ Тест реакции</h1><button id="reset">Сбросить</button></header>
+<button id="pad" aria-live="polite">
+<span id="icon" aria-hidden="true">ϟ</span>
+<span id="title">Начать</span>
+<span id="hint">Нажми, как только кнопка станет зелёной</span>
+</button>
+<div class="stats">
+<div class="stat"><small>Рекорд</small><strong id="best">—</strong></div>
+<div class="stat"><small>Среднее</small><strong id="avg">—</strong></div>
+<div class="stat"><small>Попытки</small><strong id="count">0</strong></div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+let state='idle',timer,frame,start,best=Infinity,count=0,sum=0;
+function show(color,icon,title,hint){
+ $('pad').style.background=color;
+ $('icon').textContent=icon;
+ $('title').textContent=title;
+ $('hint').textContent=hint;
+}
+function stats(){
+ $('best').textContent=count?best+' мс':'—';
+ $('avg').textContent=count?Math.round(sum/count)+' мс':'—';
+ $('count').textContent=count;
+}
+function cancel(){
+ clearTimeout(timer);
+ cancelAnimationFrame(frame);
+}
+function press(){
+ const now=performance.now();
+ if(state==='waiting'){
+  cancel();
+  state='early';
+  show('#d87919','!','Рано!','Нажми, чтобы попробовать снова');
+ }else if(state==='go'){
+  const ms=Math.round(now-start);
+  const record=count>0&&ms<best;
+  best=Math.min(best,ms);
+  count++;
+  sum+=ms;
+  state='result';
+  show('#6554ee','ϟ',ms+' мс',record?'Новый рекорд! Нажми ещё раз':'Нажми для следующей попытки');
+  stats();
+ }else{
+  state='waiting';
+  show('#d9384b','•••','Жди…','Дождись зелёного цвета');
+  timer=setTimeout(()=>{
+   frame=requestAnimationFrame(()=>{
+    show('#0caa61','ϟ','ЖМИ!','Сейчас!');
+    start=performance.now();
+    state='go';
+   });
+  },1500+Math.random()*4000);
+ }
+}
+$('pad').addEventListener('pointerdown',e=>{
+ if(e.isPrimary&&e.button===0){e.preventDefault();$('pad').focus({preventScroll:true});press()}
+});
+$('pad').addEventListener('click',e=>{if(e.detail===0)press()});
+document.addEventListener('keydown',e=>{
+ if((e.code==='Space'||e.code==='Enter')&&e.target!==$('reset')){
+  e.preventDefault();if(!e.repeat)press();
+ }
+});
+function home(){
+ cancel();state='idle';
+ show('#6554ee','ϟ','Начать','Нажми, как только кнопка станет зелёной');
+}
+$('reset').onclick=()=>{count=sum=0;best=Infinity;stats();home();$('reset').blur()};
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden)home();
+});
+</script>
+</html>
