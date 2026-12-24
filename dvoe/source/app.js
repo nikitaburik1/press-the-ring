@@ -1,7 +1,7 @@
 const API='https://dvoe-relay-j8m3q.crispember64.chatgpt.site'
 import * as P from '@wireapp/proteus'
 import * as db from 'idb-keyval'
-const storage=db.createStore('both-chat-v3','vault')
+const storage=db.createStore('both-chat-v4','vault')
 const get=k=>db.get(k,storage),set=(k,v)=>db.set(k,v,storage),setMany=rows=>db.setMany(rows,storage),entries=()=>db.entries(storage),del=k=>db.del(k,storage)
 const $=id=>document.getElementById(id),enc=new TextEncoder(),dec=new TextDecoder(),sub=crypto.subtle
 const {IdentityKeyPair,PreKey,PreKeyBundle}=P.keys,{Session}=P.session
@@ -68,14 +68,14 @@ async function start(){
  exclusive=true;ok();await new Promise(()=>{})
  }).catch(fail))
  // Retire only the former Dvoe vault, never the other GitHub Pages databases.
- if(!await get('v2-retired')){
-  await db.clear(db.createStore('dvoe-chat-v2','vault'))
-  await set('v2-retired',true)
+ if(!await get('v3-retired')){
+  await db.clear(db.createStore('both-chat-v3','vault'))
+  await set('v3-retired',true)
  }
  profile=await get('profile')
  if(profile){
  if(profile.pending){
- offerAccess('Регистрация не подтверждена','Если уже входил в Safari, скопируй адрес и открой его в обычной вкладке Safari. История и ключ остались там.')
+ offerAccess('Регистрация не подтверждена','Продолжи регистрацию с тем же логином, паролем и кодом приглашения.')
  $('register').textContent='Продолжить регистрацию'
  const retry=document.createElement('button')
  retry.textContent='Проверить ключ этой иконки'
@@ -113,7 +113,7 @@ $('auth').onsubmit=async e=>{
  }
  const registering=!$('extra').hidden
  let response
- const credentials={version:6,slot:profile.slot||(!registering?1:undefined),name,pass:b64(bits.slice(32)),device:state.device,bundle:profile.bundle,invite:registering?$('invite').value.trim():''}
+ const credentials={version:9,slot:profile.slot||(!registering?1:undefined),name,pass:b64(bits.slice(32)),device:state.device,bundle:profile.bundle,invite:registering?$('invite').value.trim():''}
  $('enter').textContent='Подключаемся…'
  try{
   response=await api('auth',credentials)
