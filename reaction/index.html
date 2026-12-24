@@ -19,8 +19,13 @@ h1{font-size:21px;margin:0;letter-spacing:-.7px}
 .stat strong{display:block;font-size:clamp(17px,4vw,25px);margin-top:7px}
 #best{color:#55e99c}
 @media(max-height:500px){#icon{display:none}#pad{min-height:155px;gap:5px}#title{font-size:36px}.stat{padding:7px 2px}}
+nav{display:flex;gap:4px;padding:4px;background:#1d1e23;border-radius:16px;margin-bottom:12px}
+nav button{flex:1;background:none;color:#b9bac6;border:none;border-radius:12px;padding:10px;font:600 16px system-ui;cursor:pointer}
+nav button[aria-pressed=true]{background:#454558;color:white}
+#pad{height:calc(100dvh - 248px)}
 </style>
 <header><h1>⚡ Тест реакции</h1><button id="reset">Сбросить</button></header>
+<nav><button id="color" aria-pressed="true">Цвет</button><button id="sound" aria-pressed="false">Звук</button></nav>
 <button id="pad" aria-live="polite">
 <span id="icon" aria-hidden="true">ϟ</span>
 <span id="title">Начать</span>
@@ -45,18 +50,54 @@ function stats(){
  $('avg').textContent=count?Math.round(sum/count)+' мс':'—';
  $('count').textContent=count;
 }
+let mode='color',ctx,buffer,source,epoch=0;
+const scores={color:[Infinity,0,0],sound:[Infinity,0,0]};
+for(const id of Object.keys(scores)){
+ $(id).onclick=()=>{
+  scores[mode]=[best,count,sum];
+  $(mode).setAttribute('aria-pressed','false');
+  mode=id;
+  $(mode).setAttribute('aria-pressed','true');
+  [best,count,sum]=scores[mode];
+  stats();home();$(mode).blur();
+ };
+}
+async function listen(){
+ const token=++epoch;
+ state='waiting';
+ show('#343456','•••','Слушай…','Нажми, как только услышишь сигнал');
+ try{
+  ctx??=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});
+  await ctx.resume();
+  if(!buffer)buffer=await ctx.decodeAudioData(Uint8Array.from(atob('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AAABAAEAAgACAAMAAwACAAIAAQABAAEAAQABAAIAAgADAAMAAwACAAIAAgABAAEAAgACAAIAAwADAAMAAwADAAMAAwACAAMAAwADAAMAAwAEAAMAAwADAAMAAwACAAIAAwADAAMAAwADAAMAAwACAAIAAgACAAIAAgACAAIAAgACAAIAAgABAAEAAQABAAEAAQABAAIAAgABAAEAAQABAAEAAQABAAEAAQACAAEAAgABAAIAAQACAAIAAwACAAIAAgABAAEAAQABAAIAAgADAAMAAgACAAIAAgADAAIAAwACAAIAAwACAAMAAgACAAMAAgADAAIAAwACAAMAAgABAAIAAwACAAMAAwADAAMAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgADAAIAAgACAAIAAwACAAIAAgADAAMAAgADAAIAAwACAAIAAgACAAIAAgACAAIAAgACAAMAAgADAAMAAgADAAIAAwACAAIAAwACAAMAAgADAAIAAwACAAMAAgADAAIAAwACAAIAAwACAAMAAgADAAIAAwACAAMAAgADAAIAAwACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAEAAgABAAIAAQACAAIAAQACAAEAAQACAAEAAgABAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAEAAgABAAIAAQACAAEAAgABAAIAAQACAAEAAgABAAEAAQACAAEAAgABAAIAAQACAAEAAgABAAEAAgABAAIAAQACAAEAAgABAAIAAQACAAEAAgABAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAEAAgABAAIAAQACAAEAAgABAAIAAQACAAEAAgABAAEAAgABAAEAAgABAAIAAQACAAEAAQABAAEAAgABAAEAAgABAAEAAgABAAEAAQABAAEAAQABAAAAAQABAAEAAQABAAEAAQABAAEAAQABAAEAAQABAAAA'),c=>c.charCodeAt(0)).buffer);
+  if(token!==epoch)return;
+  source=ctx.createBufferSource();
+  source.buffer=buffer;
+  source.connect(ctx.destination);
+  const when=ctx.currentTime+1.5+Math.random()*4;
+  source.start(when);
+  start=performance.now()+1000*(when-ctx.currentTime);
+  state='audio';
+  timer=setTimeout(()=>{cancel();state='idle';show('#6554ee','ϟ','Ещё раз','Проверь громкость и нажми для старта')},10000);
+ }catch(e){
+  if(token===epoch){cancel();state='idle';show('#6554ee','!','Нет звука','Разреши звук в браузере и нажми ещё раз')}
+ }
+}
 function cancel(){
+ epoch++;
+ if(source){source.stop();source=null}
  clearTimeout(timer);
  cancelAnimationFrame(frame);
 }
 function press(){
  const now=performance.now();
- if(state==='waiting'){
+ if(state==='audio'&&now>=start)state='go';
+ if(state==='waiting'||state==='audio'){
   cancel();
   state='early';
   show('#d87919','!','Рано!','Нажми, чтобы попробовать снова');
  }else if(state==='go'){
-  const ms=Math.round(now-start);
+  clearTimeout(timer);const ms=Math.round(now-start);
   const record=count>0&&ms<best;
   best=Math.min(best,ms);
   count++;
@@ -65,6 +106,8 @@ function press(){
   show('#6554ee','ϟ',ms+' мс',record?'Новый рекорд! Нажми ещё раз':'Нажми для следующей попытки');
   stats();
  }else{
+  cancel();
+  if(mode==='sound')return listen();
   state='waiting';
   show('#d9384b','•••','Жди…','Дождись зелёного цвета');
   timer=setTimeout(()=>{
@@ -81,13 +124,13 @@ $('pad').addEventListener('pointerdown',e=>{
 });
 $('pad').addEventListener('click',e=>{if(e.detail===0)press()});
 document.addEventListener('keydown',e=>{
- if((e.code==='Space'||e.code==='Enter')&&e.target!==$('reset')){
+ if((e.code==='Space'||e.code==='Enter')&&(e.target===$('pad')||e.target===document.body)){
   e.preventDefault();if(!e.repeat)press();
  }
 });
 function home(){
  cancel();state='idle';
- show('#6554ee','ϟ','Начать','Нажми, как только кнопка станет зелёной');
+ show('#6554ee','ϟ','Начать',mode==='sound'?'Включи звук и нажми, когда услышишь сигнал':'Нажми, как только кнопка станет зелёной');
 }
 $('reset').onclick=()=>{count=sum=0;best=Infinity;stats();home();$('reset').blur()};
 document.addEventListener('visibilitychange',()=>{
