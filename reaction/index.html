@@ -23,23 +23,34 @@ nav{display:flex;gap:4px;padding:4px;background:#1d1e23;border-radius:16px;margi
 nav button{flex:1;background:none;color:#b9bac6;border:none;border-radius:12px;padding:10px;font:600 16px system-ui;cursor:pointer}
 nav button[aria-pressed=true]{background:#454558;color:white}
 #pad{height:calc(100dvh - 248px)}
+#rating{font-size:clamp(20px,4vw,32px);font-weight:700}
+#rating:empty,#icon:empty{display:none}
+#hint{white-space:pre-line;max-width:95%}
+details{margin:12px auto;color:#b9bac6;font-size:14px;line-height:1.55}
+summary{cursor:pointer}a{color:#bab2ff}
+@media(max-height:500px){#hint{font-size:14px}}
 </style>
 <header><h1>⚡ Тест реакции</h1><button id="reset">Сбросить</button></header>
 <nav><button id="color" aria-pressed="true">Цвет</button><button id="sound" aria-pressed="false">Звук</button></nav>
 <button id="pad" aria-live="polite">
 <span id="icon" aria-hidden="true">ϟ</span>
 <span id="title">Начать</span>
-<span id="hint">Нажми, как только кнопка станет зелёной</span>
+<span id="rating"></span><span id="hint">Нажми, как только кнопка станет зелёной</span>
 </button>
 <div class="stats">
 <div class="stat"><small>Рекорд</small><strong id="best">—</strong></div>
 <div class="stat"><small>Среднее</small><strong id="avg">—</strong></div>
 <div class="stat"><small>Попытки</small><strong id="count">0</strong></div>
 </div>
+<details><summary>Как понимать оценку?</summary>
+<p>Ориентир — средние 50% результатов в <a href="https://testyourreactiontime.com/index.php/stats/" target="_blank" rel="noopener">статистике Test Your Reaction Time</a>. Чем меньше миллисекунд, тем быстрее реакция. «Очень быстро» соответствует порогу лучших 10% в этой выборке.</p>
+<p>Сравнение одной попытки с результатами серий приблизительное. Для более устойчивой оценки повтори тест пять раз на одном устройстве. Экран и Bluetooth могут добавлять задержку. Для звука на сенсорном экране используем данные телефонов.</p>
+<p>Это игровой ориентир. По нему нельзя судить о состоянии здоровья.</p></details>
 <script>
 const $=id=>document.getElementById(id);
 let state='idle',timer,frame,start,best=Infinity,count=0,sum=0;
 function show(color,icon,title,hint){
+ $('rating').textContent='';
  $('pad').style.background=color;
  $('icon').textContent=icon;
  $('title').textContent=title;
@@ -89,7 +100,19 @@ function cancel(){
  clearTimeout(timer);
  cancelAnimationFrame(frame);
 }
-function press(){
+function grade(ms,input){
+ const touch=input!=='mouse'&&input!=='key';
+ const tablet=touch&&mode==='color'&&Math.min(screen.width,screen.height)>=600;
+ const key=tablet?'tablet':touch?'phone':input;
+ const ranges={
+ color:{phone:[243,270,346],tablet:[260,276,344],mouse:[176,200,282],key:[223,241,294]},
+ sound:{phone:[200,227,299],mouse:[182,205,290],key:[196,229,311]}};
+ const [fast,lo,hi]=ranges[mode][key];
+ const label=ms<=fast?'Очень быстро':ms<lo?'Быстрее обычного':ms<=hi?'В обычном диапазоне':'Медленнее обычного';
+ const device={phone:'Телефон',tablet:'Планшет',mouse:'Мышь',key:'Клавиатура'}[key];
+ return [label,device+' · ориентир '+lo+'–'+hi+' мс'];
+}
+function press(input='key'){
  const now=performance.now();
  if(state==='audio'&&now>=start)state='go';
  if(state==='waiting'||state==='audio'){
@@ -98,12 +121,15 @@ function press(){
   show('#d87919','!','Рано!','Нажми, чтобы попробовать снова');
  }else if(state==='go'){
   clearTimeout(timer);const ms=Math.round(now-start);
+  if(ms<100){show('#d87919','',ms+' мс','Возможно, ты угадал момент.\nПопытка не засчитана. Нажми ещё раз');state='early';return}
   const record=count>0&&ms<best;
   best=Math.min(best,ms);
   count++;
   sum+=ms;
   state='result';
-  show('#6554ee','ϟ',ms+' мс',record?'Новый рекорд! Нажми ещё раз':'Нажми для следующей попытки');
+  const [label,range]=grade(ms,input);
+  show('#6554ee','',ms+' мс',range+'\n'+(record?'Новый рекорд! · ':'')+'Нажми ещё раз');
+  $('rating').textContent=label;
   stats();
  }else{
   cancel();
@@ -120,7 +146,7 @@ function press(){
  }
 }
 $('pad').addEventListener('pointerdown',e=>{
- if(e.isPrimary&&e.button===0){e.preventDefault();$('pad').focus({preventScroll:true});press()}
+ if(e.isPrimary&&e.button===0){e.preventDefault();$('pad').focus({preventScroll:true});press(e.pointerType)}
 });
 $('pad').addEventListener('click',e=>{if(e.detail===0)press()});
 document.addEventListener('keydown',e=>{
