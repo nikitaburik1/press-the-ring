@@ -11,6 +11,6 @@ self.addEventListener('notificationclick',event=>{
   const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true})
   const existing=windows.find(c=>c.url.startsWith(self.registration.scope))
   if(existing)return existing.focus()
-  return self.clients.openWindow(new URL('index.html?both=12',self.registration.scope).href)
+  return self.clients.openWindow(new URL('index.html',self.registration.scope).href)
  })())
 })

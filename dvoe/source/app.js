@@ -36,8 +36,8 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 12')
- history.replaceState(null,'',location.pathname+'?both=12')
+ updateNote('Приложение обновлено · версия 13')
+ history.replaceState(null,'',location.pathname)
 }
 async function api(path,data={}){
  let r
@@ -86,7 +86,7 @@ function form(register){
 }
 $('register').onclick=()=>form(true)
 $('copyLink').onclick=async()=>{
- const url=new URL('./index.html?both=12',location.href).href
+ const url=new URL('./index.html',location.href).href
  try{await navigator.clipboard.writeText(url);$('copyLink').textContent='Адрес скопирован'}
  catch{$('address').hidden=false;$('address').value=url;$('address').select()}
 }
@@ -97,32 +97,61 @@ async function start(){
  if(!lock){fail(Error('Закрой другую вкладку чата и обнови страницу'));return}
  exclusive=true;ok();await new Promise(()=>{})
  }).catch(fail))
- // Retire only the former Dvoe vault, never the other GitHub Pages databases.
- if(!await get('v3-retired')){
-  await db.clear(db.createStore('both-chat-v3','vault'))
-  await set('v3-retired',true)
+ // A release never moves or clears a vault. Look for each profile independently.
+ const stores=['both-chat-v4','both-first-10','both-second-11','both-local'].map(name=>db.createStore(name,'vault'))
+ const candidates=[]
+ let unused,retired=false
+ for(const store of stores){
+  const [p,encrypted]=await db.getMany(['profile','state'],store)
+  if(!p&&!encrypted){unused=store;continue}
+  if(!p||!encrypted)continue
+  if(!p.pending&&((p.slot===1&&(p.generation??0)<10)||(p.slot===2&&(p.generation??0)<11))){
+   retired=true;continue
+  }
+  candidates.push({store,p})
  }
- profile=await get('profile')
- if(profile?.slot===1 && !profile.generation){
-  storage=db.createStore('both-first-10','vault')
-  profile=await get('profile')
+ function choose({store,p}){
+  storage=store;profile=p
+  if(!p.pending){form(false);return}
+  offerAccess('Регистрация не подтверждена','Если регистрация уже прошла, проверь вход по паролю. Если она прервалась, продолжи с тем же приглашением.')
+  $('copyLink').hidden=true
+  $('register').textContent='Продолжить регистрацию'
+  const retry=document.createElement('button')
+  retry.textContent='Войти по паролю'
+  retry.onclick=()=>form(false)
+  $('access').prepend(retry)
  }
- if(profile?.slot===2 && profile.generation!==11){
-  storage=db.createStore('both-second-11','vault')
-  profile=await get('profile')
+ const confirmed=candidates.filter(c=>!c.p.pending)
+ const available=confirmed.length?confirmed:candidates
+ if(available.length===1)return choose(available[0])
+ if(available.length){
+  $('accessTitle').textContent='Выбери аккаунт'
+  for(const c of available){
+   const btn=document.createElement('button')
+   btn.textContent='@'+c.p.name
+   btn.onclick=()=>{for(const b of $('access').querySelectorAll('[data-profile]'))b.remove();choose(c)}
+   btn.dataset.profile='1'
+   $('access').append(btn)
+  }
+  return
  }
- if(profile){
- if(profile.pending){
- offerAccess('Регистрация не подтверждена','Продолжи регистрацию с тем же логином, паролем и кодом приглашения.')
- $('register').textContent='Продолжить регистрацию'
- const retry=document.createElement('button')
- retry.textContent='Проверить ключ этой иконки'
- retry.onclick=()=>form(false)
- $('access').append(retry)
- }else form(false)
- return
+ const installed=navigator.standalone===true||matchMedia('(display-mode: standalone)').matches
+ storage=unused
+ offerAccess(installed?'Ключ здесь не найден':'Открой both с экрана «Домой»',
+ installed?'Проверь, что это та же иконка, через которую ты входил. Если чат был в Safari, открой его там. Не удаляй приложение.':
+ 'Если вы уже переписывались, закрой эту вкладку и нажми прежнюю иконку both. Там можно обновиться и войти по паролю. Новый код не нужен.')
+ $('copyLink').hidden=installed
+ $('register').hidden=!unused
+ $('register').textContent=retired?'Есть новое приглашение после сброса':'У меня первое приглашение'
+ if(!installed&&unused){
+  $('register').onclick=()=>{
+   $('accessTitle').textContent='Первая регистрация'
+   $('accessHint').textContent='В Safari добавь both на экран «Домой» и открой иконку. Если зарегистрироваться в этой вкладке, ключ останется здесь.'
+   $('register').textContent='Зарегистрироваться в этой вкладке'
+   $('register').onclick=()=>form(true)
+  }
  }
- offerAccess('Новая регистрация','Открой чат с иконки на экране «Домой» и введи новое приглашение. История будет храниться только здесь.');return
+ if(!unused)$('accessHint').textContent='Не удалось прочитать сохранённые данные. Не очищай их. Попробуй открыть приложение снова.'
 
 }
 start().catch(e=>{ $('accessTitle').textContent='Не удалось открыть хранилище';$('accessHint').textContent=e.message })
