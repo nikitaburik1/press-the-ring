@@ -11,10 +11,15 @@ const random=n=>crypto.getRandomValues(new Uint8Array(n))
 let token,slot,key,state,identity,profile,peer,session,exclusive,toast,busy=false,active=false
 function warn(e){$('error').hidden=false;$('error').textContent=e.message||String(e);clearTimeout(toast);toast=setTimeout(()=>$('error').hidden=true,6000)}
 async function api(path,data={}){
- const r=await fetch(API+'/'+path,{credentials:'omit',redirect:'error',method:'POST',headers:{'Content-Type':'application/json','X-Duo':token||''},body:JSON.stringify(data),signal:AbortSignal.timeout(30000)})
+ let r
+ try{
+ r=await fetch(API+'/'+path,{credentials:'omit',redirect:'error',method:'POST',headers:{'Content-Type':'application/json','X-Duo':token||''},body:JSON.stringify(data),signal:AbortSignal.timeout(path==='auth'?10000:30000)})
+ }catch{
+ throw Object.assign(Error('Сервер чата не отвечает. Проверь подключение или попробуй другую сеть.'),{offline:true})
+ }
  if(r.status===401)location.reload()
  if(!r.headers.get('content-type')?.includes('application/json'))throw Error('Сервер сообщений недоступен')
- const v=await r.json();if(!r.ok)throw Object.assign(Error('Сервер отклонил запрос'),{status:r.status});return v
+ const v=await r.json();if(r.status===409)throw Error('Обнови страницу both');if(!r.ok)throw Object.assign(Error('Сервер отклонил запрос'),{status:r.status});return v
 }
 async function seal(id,value){
  const iv=random(12)
@@ -85,7 +90,10 @@ async function start(){
 start().catch(e=>{ $('accessTitle').textContent='Не удалось открыть хранилище';$('accessHint').textContent=e.message })
 $('auth').onsubmit=async e=>{
  e.preventDefault();if(!exclusive)return
+ if($('enter').disabled)return
+ const original=$('enter').textContent
  $('enter').disabled=true
+ $('enter').textContent='Проверяем пароль…'
  try{
  if(!$('extra').hidden&&!/^[A-Za-z0-9_-]{32}$/.test($('invite').value.trim()))throw Error('Вставь один полный код приглашения')
  const name=$('login').value.toLowerCase(),password=$('password').value
@@ -105,29 +113,45 @@ $('auth').onsubmit=async e=>{
  }
  const registering=!$('extra').hidden
  let response
+ const credentials={version:6,slot:profile.slot||(!registering?1:undefined),name,pass:b64(bits.slice(32)),device:state.device,bundle:profile.bundle,invite:registering?$('invite').value.trim():''}
+ $('enter').textContent='Подключаемся…'
  try{
-  response=await api('auth',{version:6,slot:profile.slot||(!registering?1:undefined),name,pass:b64(bits.slice(32)),device:state.device,bundle:profile.bundle,invite:registering?$('invite').value.trim():''})
+  response=await api('auth',credentials)
  }catch(e){
+  if(e.offline&&profile.slot&&!profile.pending&&state.session&&state.pin){
+   reconnect=credentials
+  }else{
   if(e.status!==403)throw e
   if(!profile.pending)throw Error('Сервер не подтвердил ключ устройства. Не очищай данные браузера.')
   $('password').value=''
   offerAccess('Вход не подтверждён','Если уже общался в Safari, открой тот же адрес в Safari. Использованное приглашение не переносит ключ. Если регистрация ещё не состоялась, проверь код и логин.')
   $('register').textContent='Продолжить регистрацию'
   return
+  }
  }
- token=response.token;slot=response.slot;profile.slot=slot;profile.pending=false;await set('profile',profile)
+ if(response){token=response.token;slot=response.slot;profile.slot=slot;profile.pending=false;await set('profile',profile)}
+ else slot=profile.slot
  $('password').value=$('invite').value=''
  if(state.session)session=Session.deserialise(identity,raw(state.session))
  const history=[]
  for(const [id,v] of await entries())if(id.startsWith('msg'))history.push(await open(id,v))
  peer={name:state.peerName||'Собеседник'};history.sort((a,b)=>a.time-b.time).forEach(show)
- peer=null;$('gate').hidden=true;$('chat').hidden=false;active=true;beat(true);await sync()
- }catch(err){warn(err)}finally{$('enter').disabled=false}
+ peer=null;$('gate').hidden=true;$('chat').hidden=false;active=true
+ if(!token){
+  $('who').textContent='@'+state.peerName
+  $('status').textContent='Нет связи · только чтение'
+  $('pair').hidden=true;$('stream').hidden=false;bottom()
+  warn('Открыта история на устройстве. Повторяем подключение…')
+  return
+ }
+ beat(true);await sync()
+ }catch(err){warn(err)}finally{$('enter').disabled=false;$('enter').textContent=original}
 }
+let reconnect,retryAt=0
 function lock(){
  if(!active)return
  active=false;$('chat').hidden=true
- fetch(API+'/exit',{credentials:'omit',redirect:'error',method:'POST',headers:{'X-Duo':token,'Content-Type':'application/json'},body:'{}',keepalive:true}).catch(()=>{})
+ if(token)fetch(API+'/exit',{credentials:'omit',redirect:'error',method:'POST',headers:{'X-Duo':token,'Content-Type':'application/json'},body:'{}',keepalive:true}).catch(()=>{})
  location.reload()
 }
 
@@ -137,7 +161,7 @@ const messages=new Map()
 const kinds={video:'Видеокружок',audio:'Голосовое сообщение',photo:'Фото',clip:'Видео'}
 let target=null,typingUntil=0,beatTime=0,lastTyping=false,viewURL=null
 function beat(force=false){
- if(!active||document.hidden)return
+ if(!active||!token||document.hidden)return
  const now=Date.now(),typing=!!rec||typingUntil>now
  if(!force&&typing===lastTyping&&now-beatTime<(typing?3000:6000))return
  lastTyping=typing;beatTime=now
@@ -166,6 +190,7 @@ function jump(id){
  },reduced?0:340)
 }
 function replyTo(id){
+ if(id&&!token)return warn('Нет связи с сервером')
  target=messages.has(id)?id:null
  $('answer').hidden=!target
  if(target){quote($('draft'),id);$('line').focus({preventScroll:true})}
@@ -366,6 +391,16 @@ async function sync(verify=false){
  if(busy){if(verify)setTimeout(()=>sync(true),100);return}
  busy=true
  try{
+ if(!token){
+  if(!reconnect||Date.now()<retryAt)return
+  retryAt=Date.now()+14000
+  try{
+   const restored=await api('auth',reconnect)
+   if(!active)return
+   if(restored.slot!==slot)throw Error('Аккаунт изменился')
+   token=restored.token;reconnect=null;beat(true)
+  }catch(e){if(!e.offline){reconnect=null;lock()}return}
+ }
  const r=await api('poll')
  if(state.pin&&r.peer?.bundle!==state.pin)throw Error('Ключ изменился. Обмен остановлен.')
  if(!r.peer){$('status').textContent='Ожидание регистрации';return}
@@ -385,7 +420,7 @@ async function sync(verify=false){
  }
  function displayChat(){
  if(session){
- if(!$('pair').hidden){$('pair').hidden=true;$('stream').hidden=false;$('bar').hidden=false;bottom()}
+ if(!$('pair').hidden||($('bar').hidden&&!rec)){$('pair').hidden=true;$('stream').hidden=false;$('bar').hidden=false;bottom()}
  $('status').textContent=r.typing?'печатает':r.online?'в сети':'не в сети, но думаю о тебе ❤️'
  $('status').classList.toggle('live',!!r.online)
  }else{$('verify').hidden=true;$('digits').textContent='';$('heading').textContent='Код подтверждён';$('hint').textContent='Ждём подтверждения на первом iPhone.'}
@@ -411,10 +446,12 @@ async function sync(verify=false){
  finally{busy=false}
 }
 $('verify').onclick=()=>sync(true)
+window.addEventListener('online',()=>{retryAt=0;sync()})
 setInterval(()=>sync(),2100)
 async function send(...args){
  while(busy)await new Promise(r=>setTimeout(r,60))
  if(!active||!session)return
+ if(!token)throw Error('Нет связи с сервером')
  busy=true
  try{await queue(...args);if(args[0]!=='heart')$('timer').value='0'}finally{busy=false}
  sync()
