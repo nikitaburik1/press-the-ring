@@ -23,7 +23,9 @@ main:has(#gate:not([hidden])){height:auto;min-height:100dvh;overflow:visible}
 #chat header{margin:0 -10px;border-radius:0;text-align:center;padding:calc(env(safe-area-inset-top) + 10px) 10px 9px;background:#fcfbffed;box-shadow:0 1px 0 #654aa00c}
 #status{font-size:13px;margin-top:2px}.live{color:#6550c4}
 #stream{padding:12px 8px 20px;overscroll-behavior:contain}
-.msg{position:relative;touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;line-height:1.26;margin:7px 0;padding:6px 10px}
+#stream,#stream .msg,#stream .msg *{touch-action:manipulation}
+@supports(touch-action:pan-y pinch-zoom){#stream .msg{touch-action:pan-y pinch-zoom}}
+.msg{position:relative;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;line-height:1.26;margin:7px 0;padding:6px 10px}
 .msg.mine{margin-left:auto}.msg.liked{margin-bottom:20px}
 .msg a{color:inherit;text-underline-offset:2px;-webkit-touch-callout:default}
 .heart{position:absolute;padding:3px 6px;right:-6px;bottom:-12px;background:white;box-shadow:0 1px 5px #34266421;font-size:13px;color:#5133a9;z-index:1}.mine .heart{right:auto;left:-6px}.chosen{background:#ffebf2}
@@ -47,7 +49,7 @@ main:has(#gate:not([hidden])){height:auto;min-height:100dvh;overflow:visible}
 #dismiss{position:absolute;right:15px;top:calc(10px + env(safe-area-inset-top));padding:8px 16px;font-size:24px;z-index:2}
 #bar{position:relative}#line{padding:12px 2px}
 
-.msg:has(.round){padding:5px 6px;max-width:96%}
+
 .round{transition:width .21s ease-out;max-width:100%;margin:auto}
 .watching .round{width:min(82vw,410px,63dvh)}
 @media(prefers-reduced-motion:reduce){.round{transition:none}}
@@ -174,3 +176,29 @@ input::placeholder,#line::placeholder{color:#eee;opacity:.93}
 
 #paper .samples button[data-wall=leaves]{background-blend-mode:normal,luminosity}
 #chat[data-wall=photo] .msg.mine{background:transparent;backdrop-filter:blur(9px) brightness(.86);-webkit-backdrop-filter:blur(9px) brightness(.86)}
+
+/* Round videos have no rectangular surface. Anchor the time to the video baseline. */
+#chat #stream .msg.circleMessage{padding:0;max-width:96%;background:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;margin-block:12px}
+.circleMessage .round{display:block;aspect-ratio:1;object-fit:cover;border-radius:50%}
+.circleMessage>.quote{width:0;min-width:100%;background:#0004}
+.circleMessage>small{position:absolute;bottom:0;right:0;margin:0;line-height:1;opacity:1;color:white;text-shadow:0 1px 3px #000,0 0 6px #0009;pointer-events:none}
+#stream .circleMessage>.heart{left:0;right:auto;bottom:0}
+.circleMessage.lit::after{display:none}
+.circleMessage.lit .round{animation:litRound 1s both}
+@keyframes litRound{0%,55%{filter:brightness(1.38)}100%{filter:brightness(1)}}
+#chat header{padding-inline:90px;text-align:center}
+#who{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#status{line-height:1.28}
+#presenceCard{width:min(90vw,340px);border:0;border-radius:26px;color:white;background:#181818bb;-webkit-backdrop-filter:blur(19px);backdrop-filter:blur(19px);padding:26px;text-align:center}
+#presenceCard::backdrop{background:#0003}
+#presenceCard h2{margin:0 0 10px;font-size:21px;overflow-wrap:anywhere}
+#presenceLabel{margin:0 0 5px}
+#presenceTime{font-size:23px;font-variant-numeric:tabular-nums}
+#closePresence{width:100%;margin-top:20px;border-radius:24px}
+#chat #stream .msg.mediaMessage{padding:0;max-width:96%;background:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;line-height:1.25}
+.mediaMessage>.quote{width:0;min-width:100%;background:#0004}
+.mediaMessage>.attachment{border:0;width:auto;height:auto;max-width:min(74vw,365px);max-height:49dvh;object-fit:contain;display:block;border-radius:17px;background:transparent}
+.mediaMessage>small,.mediaMessage>.clipLabel{position:absolute;bottom:7px;right:7px;line-height:1.2;padding:3px 6px;border-radius:12px;background:#0006;color:white;opacity:1;margin:0;pointer-events:none}
+.mediaMessage>.clipLabel{left:7px;top:7px;right:auto;bottom:auto;font-size:12px}
+.mediaMessage:not(.mine).liked>small{bottom:15px}
+.mediaMessage.lit::after{border-radius:17px;inset:0}

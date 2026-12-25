@@ -37,7 +37,7 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 17')
+ updateNote('Приложение обновлено · версия 18')
  history.replaceState(null,'',location.pathname)
 }
 async function api(path,data={}){
@@ -247,7 +247,7 @@ async function login(saved){
  await loadWallpaper()
  peer=null;$('gate').hidden=true;$('chat').hidden=false;active=true
  if(!token){
-  $('who').textContent='@'+state.peerName
+  $('who').textContent=displayName(state.peerName)
   $('status').textContent='Нет связи · только чтение'
   $('pair').hidden=true;$('stream').hidden=false;bottom()
   warn('Открыта история на устройстве. Повторяем подключение…')
@@ -263,11 +263,38 @@ async function login(saved){
   warn(err)
  }finally{$('enter').disabled=false;$('enter').textContent=original}
 }
-let reconnect,retryAt=0
+let reconnect,retryAt=0,presenceSeq=0,awaySent=false
+const displayName=name=>name==='aliska'?'Aliska':name||'Собеседник'
+let lastPresence
+function renderPresence(){
+ const r=lastPresence
+ $('presenceName').textContent=displayName(peer?.name||state.peerName)
+ const label=$('presenceLabel'),time=$('presenceTime')
+ time.textContent=''
+ if(!r||!token){label.textContent='Нет данных о статусе';return}
+ if(r.online&&Date.now()-r.received<16000){label.textContent=r.typing?'печатает':'в сети';return}
+ if(!r.lastSeen){label.textContent='Время пока неизвестно';return}
+ const d=new Date(r.lastSeen)
+ label.textContent=r.left?'Последний выход':'Последняя связь'
+ const date=d.toDateString()===new Date().toDateString()?'':d.toLocaleDateString('ru-RU')+' · '
+ time.textContent=date+d.toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+}
+$('fromMenu').onclick=()=>{
+ $('sessionMenu').close();renderPresence();$('presenceCard').showModal();sync()
+}
+$('closePresence').onclick=()=>$('presenceCard').close()
+function noteExit(signOut=false){
+ if(!token||(!signOut&&awaySent))return
+ awaySent=true
+ const body=JSON.stringify({away:true,at:Date.now(),seq:++presenceSeq})
+ fetch(API+(signOut?'/exit':'/presence'),{credentials:'omit',redirect:'error',method:'POST',headers:{'X-Duo':token,'Content-Type':'application/json'},body,keepalive:true}).catch(()=>{})
+}
+window.addEventListener('pagehide',()=>{if(active)noteExit()})
+
 function lock(){
  if(!active)return
  active=false;$('chat').hidden=true
- if(token)fetch(API+'/exit',{credentials:'omit',redirect:'error',method:'POST',headers:{'X-Duo':token,'Content-Type':'application/json'},body:'{}',keepalive:true}).catch(()=>{})
+ noteExit(true)
  location.reload()
 }
 
@@ -290,6 +317,7 @@ document.addEventListener('visibilitychange',()=>{
  if(!active)return
  if(document.hidden){
   if(!choosing&&(!remembered||rec)){lock();return}
+  noteExit()
   for(const el of document.querySelectorAll('audio,video'))el.pause()
  }else{
   retryAt=0;beat(true);sync();resumeRounds()
@@ -304,7 +332,8 @@ function beat(force=false){
  const now=Date.now(),typing=!!rec||typingUntil>now
  if(!force&&typing===lastTyping&&now-beatTime<(typing?3000:6000))return
  lastTyping=typing;beatTime=now
- api('presence',{typing}).catch(()=>{beatTime=0})
+ awaySent=false
+ api('presence',{typing,at:now,seq:++presenceSeq}).catch(()=>{beatTime=0})
 }
 setInterval(()=>beat(),1000)
 function node(tag,cls='',str=''){const e=document.createElement(tag);e.className=cls;e.textContent=str;return e}
@@ -314,7 +343,7 @@ function quote(btn,id){
  btn.replaceChildren()
  btn.disabled=!m
  if(!m){btn.textContent='Сообщение недоступно';return}
- btn.append(node('b','',m.mine?'Вы':'@'+peer.name),node('span','',excerpt(m)))
+ btn.append(node('b','',m.mine?'Вы':displayName(peer.name)),node('span','',excerpt(m)))
  btn.onclick=()=>jump(id)
 }
 function jump(id){
@@ -505,10 +534,20 @@ async function changeMessage(op,id,value,mine){
  updateQuotes(id)
 }
 function gestures(el,m,single){
- let down,timer,last=0,delay,handled=false
+ let down,timer,last=0,delay,handled=false,suppressZoom=false
+ // A reaction is handled on pointerup. Cancel the matching native double tap
+ // without preventing scrolling, pinch gestures or clicks on links and quotes.
+ el.addEventListener('touchend',e=>{
+  if(suppressZoom&&!e.touches.length&&e.cancelable)e.preventDefault()
+  suppressZoom=false
+ },{passive:false})
+ el.ondblclick=e=>{if(!e.target.closest('a,button'))e.preventDefault()}
  el.oncontextmenu=e=>{if(!e.target.closest('a,button')){e.preventDefault();clearTimeout(timer);handled=true;openActions(m.id)}}
  el.onpointerdown=e=>{
- if(!e.isPrimary||e.target.closest('a,button'))return
+ suppressZoom=false
+ if(!e.isPrimary){clearTimeout(timer);down=null;last=0;return}
+ if(e.target.closest('a,button'))return
+ if(el.hasPointerCapture&&!el.hasPointerCapture(e.pointerId)&&e.pointerType==='mouse')el.setPointerCapture(e.pointerId)
  handled=false;down=[e.clientX,e.clientY]
  timer=setTimeout(()=>{handled=true;openActions(m.id)},500)
  }
@@ -518,7 +557,7 @@ function gestures(el,m,single){
  if(Math.hypot(dx,dy)>9)clearTimeout(timer)
  if(Math.abs(dy)>22)down=null
  }
- el.onpointercancel=()=>{clearTimeout(timer);down=null}
+ el.onpointercancel=()=>{clearTimeout(timer);down=null;last=0;suppressZoom=false}
  el.onpointerup=e=>{
  clearTimeout(timer)
  if(!down||handled)return
@@ -526,7 +565,7 @@ function gestures(el,m,single){
  if(dx<-44&&Math.abs(dy)<22){replyTo(m.id);return}
  if(Math.hypot(dx,dy)>12)return
  const now=Date.now()
- if(now-last<330){clearTimeout(delay);last=0;like(m.id);return}
+ if(now-last<330){suppressZoom=e.pointerType==='touch';clearTimeout(delay);last=0;like(m.id);return}
  last=now
  if(single)delay=setTimeout(single,335)
  }
@@ -545,6 +584,7 @@ function show(m){
  m.url=URL.createObjectURL(new Blob([raw(m.value)],{type:m.mime}))
  delete m.value
  if(m.kind==='video'){
+ el.classList.add('circleMessage')
  const v=node('video','round')
  v.muted=true;v.defaultMuted=true;v.loop=true;v.autoplay=true;v.playsInline=true;v.controls=false;v.disablePictureInPicture=true;v.src=m.url
  el.append(v);observer.observe(v)
@@ -573,10 +613,11 @@ function show(m){
  a.ontimeupdate=a.onpause=a.onplay=refresh;refresh()
  single=()=>{quiet(a);if(a.paused)a.play().catch(()=>warn('Не удалось воспроизвести запись'));else a.pause()}
  }else{
+ el.classList.add('mediaMessage')
  const pic=node(m.kind==='photo'?'img':'video','attachment')
  pic.src=m.url
  if(m.kind==='clip'){pic.muted=true;pic.playsInline=true;pic.preload='metadata';pic.src+='#t=0.1'}
- el.append(pic);if(m.kind==='clip')el.append(node('span','clipLabel','▶  Видео'))
+ el.append(pic);if(m.kind==='clip')el.append(node('span','clipLabel','▶'))
  single=()=>inspect(m)
  }
  }
@@ -652,10 +693,12 @@ async function sync(verify=false){
   }catch(e){if(!e.offline){reconnect=null;lock()}return}
  }
  const r=await api('poll')
+ lastPresence={online:r.online,lastSeen:r.lastSeen,left:r.left,typing:r.typing,received:Date.now()}
+ if($('presenceCard').open)renderPresence()
  if(state.pin&&r.peer?.bundle!==state.pin)throw Error('Ключ изменился. Обмен остановлен.')
  if(!r.peer){$('status').textContent='Ожидание регистрации';return}
  if(peer&&peer.bundle!==r.peer.bundle)throw Error('Ключ изменился. Закройте чат.')
- peer=r.peer;state.peerName=peer.name;$('who').textContent='@'+peer.name
+ peer=r.peer;state.peerName=peer.name;$('who').textContent=displayName(peer.name)
  if(!state.pin){
  const bundle=PreKeyBundle.deserialise(raw(peer.bundle))
  if(bundle.verify()!=='Valid')throw Error('Недействительная подпись')
@@ -672,7 +715,7 @@ async function sync(verify=false){
  if(session){
  if(!preparing)preparePush()
  if(!$('pair').hidden||($('bar').hidden&&!rec)){$('pair').hidden=true;$('stream').hidden=false;$('bar').hidden=false;bottom()}
- $('status').textContent=r.typing?'печатает':r.online?'в сети':'не в сети, но думаю о тебе ❤️'
+ $('status').textContent=r.typing?'печатает':r.online?'в сети':'не в сети, но скучаю'
  $('status').classList.toggle('live',!!r.online)
  }else{$('verify').hidden=true;$('digits').textContent='';$('heading').textContent='Код подтверждён';$('hint').textContent='Ждём подтверждения на первом iPhone.'}
  }
@@ -1004,7 +1047,7 @@ function pickPaper(){
  paintWall(savedWall)
  paper.showModal()
 }
-$('wall').onclick=$('fromMenu').onclick=pickPaper
+$('wall').onclick=pickPaper
 $('paperClose').onclick=()=>paper.close()
 paper.onclose=()=>{
  if(previewPhoto)URL.revokeObjectURL(previewPhoto)
