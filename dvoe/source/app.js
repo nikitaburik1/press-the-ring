@@ -37,7 +37,7 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 18')
+ updateNote('Приложение обновлено · версия 19')
  history.replaceState(null,'',location.pathname)
 }
 async function api(path,data={}){
@@ -715,7 +715,7 @@ async function sync(verify=false){
  if(session){
  if(!preparing)preparePush()
  if(!$('pair').hidden||($('bar').hidden&&!rec)){$('pair').hidden=true;$('stream').hidden=false;$('bar').hidden=false;bottom()}
- $('status').textContent=r.typing?'печатает':r.online?'в сети':'не в сети, но скучаю'
+ $('status').textContent=r.typing?'печатает':r.online?(slot===2?'любимый в сети':'любимая в сети'):'оффлайн, скучаю по тебе ❤️'
  $('status').classList.toggle('live',!!r.online)
  }else{$('verify').hidden=true;$('digits').textContent='';$('heading').textContent='Код подтверждён';$('hint').textContent='Ждём подтверждения на первом iPhone.'}
  }

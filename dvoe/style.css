@@ -140,7 +140,7 @@ input::placeholder,#line::placeholder{color:#eee;opacity:.93}
 #wall,#bell{position:absolute;right:4px;bottom:11px;padding:10px;display:grid;place-items:center;background:transparent}
 #wall{right:45px}#wall svg{width:22px;stroke-linejoin:round}
 #bell[aria-pressed=true],#status.live{color:var(--accent)}
-#who{font-size:17px}#status{font-size:clamp(11px,3.2vw,13px)}
+#who{font-size:17px}#status{font-size:clamp(10.5px,3vw,12px)}
 #stream:empty:after{color:white}
 .msg{padding:8px 13px;margin:9px 0;border-radius:21px 21px 21px 7px}
 .msg.mine{border-radius:21px 21px 7px 21px;background:#ffffff0e;color:white;-webkit-backdrop-filter:blur(9px) brightness(.92);backdrop-filter:blur(9px) brightness(.92)}
@@ -172,7 +172,7 @@ input::placeholder,#line::placeholder{color:#eee;opacity:.93}
 #wallHint{text-align:center;margin-top:12px;font-size:12px}
 #error{background:#292929;z-index:10}
 @media(max-height:700px){#gate{justify-content:flex-start}.brand{margin-bottom:5px}#entryPanel{padding:18px}#gate h1{font-size:52px}#entryPanel>p:first-of-type{margin-bottom:16px}}
-@media(max-width:360px){#entryPanel{padding-inline:16px}#chat header{padding-right:84px}#status{font-size:11px}}
+@media(max-width:360px){#entryPanel{padding-inline:16px}#chat header{padding-right:84px}#status{font-size:10.5px}}
 
 #paper .samples button[data-wall=leaves]{background-blend-mode:normal,luminosity}
 #chat[data-wall=photo] .msg.mine{background:transparent;backdrop-filter:blur(9px) brightness(.86);-webkit-backdrop-filter:blur(9px) brightness(.86)}
