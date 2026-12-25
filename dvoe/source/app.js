@@ -11,6 +11,7 @@ const random=n=>crypto.getRandomValues(new Uint8Array(n))
 let token,slot,key,state,identity,profile,peer,session,exclusive,toast,busy=false,active=false
 function warn(e){$('error').hidden=false;$('error').textContent=e.message||String(e);clearTimeout(toast);toast=setTimeout(()=>$('error').hidden=true,6000)}
 function updateNote(message){
+ if(active){warn(message);return}
  $('refreshNote').hidden=false
  $('refreshNote').textContent=message
  $('refresh').scrollIntoView({block:'nearest'})
@@ -36,7 +37,7 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 13')
+ updateNote('Приложение обновлено · версия 14')
  history.replaceState(null,'',location.pathname)
 }
 async function api(path,data={}){
@@ -123,7 +124,21 @@ async function start(){
  }
  const confirmed=candidates.filter(c=>!c.p.pending)
  const available=confirmed.length?confirmed:candidates
- if(available.length===1)return choose(available[0])
+ if(available.length===1){
+  const c=available[0]
+  if(!c.p.pending){
+   const saved=await db.get('quickEntry',c.store)
+   if(saved&&saved.bundle===c.p.bundle){
+    storage=c.store;profile=c.p
+    form(false)
+    $('auth').hidden=true;$('info').hidden=true
+    $('access').hidden=false
+    $('accessTitle').textContent='Входим в both…'
+    return login(saved)
+   }
+  }
+  return choose(c)
+ }
  if(available.length){
   $('accessTitle').textContent='Выбери аккаунт'
   for(const c of available){
@@ -155,20 +170,31 @@ async function start(){
 
 }
 start().catch(e=>{ $('accessTitle').textContent='Не удалось открыть хранилище';$('accessHint').textContent=e.message })
-$('auth').onsubmit=async e=>{
- e.preventDefault();if(!exclusive)return
+let remembered=false
+$('auth').onsubmit=e=>{e.preventDefault();login()}
+async function login(saved){
+ if(!exclusive)return
  if($('enter').disabled)return
  const original=$('enter').textContent
  $('enter').disabled=true
  $('enter').textContent='Проверяем пароль…'
  try{
  if(!$('extra').hidden&&!/^[A-Za-z0-9_-]{32}$/.test($('invite').value.trim()))throw Error('Вставь один полный код приглашения')
- const name=$('login').value.toLowerCase(),password=$('password').value
+ const name=$('login').value.toLowerCase()
  if(profile&&profile.name!==name)throw Error('Используй логин, с которым начал регистрацию на этом устройстве')
  const salt=profile?.salt||random(24)
- const base=await sub.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits'])
+ let proof
+ if(saved){
+  key=saved.key
+  const unlocked=await open('quickEntry',saved.sealed)
+  if(unlocked.bundle!==profile.bundle)throw Error('Введи пароль для входа')
+  proof=unlocked.proof
+ }else{
+ const base=await sub.importKey('raw',enc.encode($('password').value),'PBKDF2',false,['deriveBits'])
  const bits=await sub.deriveBits({name:'PBKDF2',hash:'SHA-256',salt,iterations:600000},base,512)
  key=await sub.importKey('raw',bits.slice(0,32),'AES-GCM',false,['encrypt','decrypt'])
+ proof=b64(bits.slice(32))
+ }
  if(!profile){
  identity=new IdentityKeyPair();const pre=new PreKey(1)
  state={identity:b64(identity.serialise()),pre:b64(pre.serialise()),device:b64(random(32)),out:[],seen:[]}
@@ -180,7 +206,7 @@ $('auth').onsubmit=async e=>{
  }
  const registering=!$('extra').hidden
  let response
- const credentials={version:11,slot:profile.slot||(!registering?1:undefined),name,pass:b64(bits.slice(32)),device:state.device,bundle:profile.bundle,invite:registering?$('invite').value.trim():''}
+ const credentials={version:11,slot:profile.slot||(!registering?1:undefined),name,pass:proof,device:state.device,bundle:profile.bundle,invite:registering?$('invite').value.trim():''}
  $('enter').textContent='Подключаемся…'
  try{
   response=await api('auth',credentials)
@@ -196,6 +222,7 @@ $('auth').onsubmit=async e=>{
   return
   }
  }
+ if(!saved&&!$('remember').checked)await del('quickEntry')
  if(response){token=response.token;slot=response.slot;profile.slot=slot;profile.pending=false;await set('profile',profile)}
  else slot=profile.slot
  $('password').value=$('invite').value=''
@@ -203,6 +230,16 @@ $('auth').onsubmit=async e=>{
   state.pin=null;state.session=null;state.out=[];state.generation=11
   await commit()
  }
+ remembered=!!saved
+ if(!saved&&response&&$('remember').checked){
+  try{
+   const [,sealed]=await seal('quickEntry',{proof,bundle:profile.bundle})
+   await set('quickEntry',{key,sealed,bundle:profile.bundle})
+   remembered=true
+  }catch{warn('Не удалось сохранить автовход на устройстве. В следующий раз понадобится пароль.')}
+ }
+ $('forget').hidden=!remembered
+ $('entryStatus').textContent=remembered?'Автовход включён. Любой, кто разблокировал телефон, может открыть чат.':'Для входа нужен пароль.'
  if(state.session)session=Session.deserialise(identity,raw(state.session))
  const history=[]
  for(const [id,v] of await entries())if(id.startsWith('msg'))history.push(await open(id,v))
@@ -216,7 +253,14 @@ $('auth').onsubmit=async e=>{
   return
  }
  beat(true);await sync()
- }catch(err){warn(err)}finally{$('enter').disabled=false;$('enter').textContent=original}
+ }catch(err){
+  if(saved&&!active){
+   form(false)
+   $('info').textContent='Автовход не удался. Проверь соединение или войди по паролю.'
+
+  }
+  warn(err)
+ }finally{$('enter').disabled=false;$('enter').textContent=original}
 }
 let reconnect,retryAt=0
 function lock(){
@@ -226,7 +270,30 @@ function lock(){
  location.reload()
 }
 
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&!choosing)lock()})
+$('settings').onclick=()=>$('sessionMenu').showModal()
+$('dismissMenu').onclick=()=>$('sessionMenu').close()
+$('forget').onclick=async()=>{
+ try{
+  await del('quickEntry')
+  remembered=false
+  $('sessionMenu').close()
+  lock()
+ }catch{warn('Не удалось отключить автовход. Повтори попытку.')}
+}
+$('refreshChat').onclick=()=>{
+ $('sessionMenu').close()
+ $('refresh').click()
+}
+document.addEventListener('visibilitychange',()=>{
+ document.documentElement.classList.toggle('privateView',document.hidden)
+ if(!active)return
+ if(document.hidden){
+  if(!choosing&&(!remembered||rec)){lock();return}
+  for(const el of document.querySelectorAll('audio,video'))el.pause()
+ }else{
+  retryAt=0;beat(true);sync();resumeRounds()
+ }
+})
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
 const messages=new Map()
 const kinds={video:'Видеокружок',audio:'Голосовое сообщение',photo:'Фото',clip:'Видео'}
@@ -331,13 +398,118 @@ function inspect(m){
 }
 $('dismiss').onclick=()=>$('viewer').close()
 $('viewer').onclose=()=>$('viewerBody').replaceChildren()
+const actions=$('actions')
+function openActions(id){
+ const m=messages.get(id)
+ if(!m||actions.open)return
+ actions.dataset.id=id
+ $('actionTitle').textContent='Сообщение'
+ $('messageOptions').hidden=false
+ $('editPanel').hidden=$('deletePanel').hidden=true
+ $('editMessage').hidden=!m.mine||m.kind!=='text'
+ $('deleteMessage').textContent=m.mine?'Удалить у обоих':'Удалить у себя'
+ actions.showModal()
+}
+actions.onclose=()=>{$('editValue').value='';delete actions.dataset.id}
+actions.onclick=e=>{if(e.target===actions)actions.close()}
+$('closeActions').onclick=()=>actions.close()
+$('replyMessage').onclick=()=>{
+ const id=actions.dataset.id
+ actions.close();replyTo(id)
+}
+$('editMessage').onclick=()=>{
+ const m=messages.get(actions.dataset.id)
+ if(!m?.mine||m.kind!=='text')return
+ $('actionTitle').textContent='Редактирование'
+ $('messageOptions').hidden=true
+ $('editPanel').hidden=false
+ $('editValue').value=m.value
+ $('editValue').focus()
+ $('saveEdit').disabled=false
+}
+$('editValue').oninput=()=>{$('saveEdit').disabled=!$('editValue').value.trim()}
+$('deleteMessage').onclick=()=>{
+ const m=messages.get(actions.dataset.id)
+ if(!m)return
+ $('actionTitle').textContent='Удалить сообщение?'
+ $('messageOptions').hidden=true
+ $('deletePanel').hidden=false
+ $('deleteHint').textContent=m.mine?'Сообщение исчезнет у собеседника после синхронизации в обновлённом both.':'У собеседника сообщение останется.'
+ $('confirmDelete').textContent=m.mine?'Удалить у обоих':'Удалить у себя'
+}
+$('confirmDelete').onclick=()=>{
+ const id=actions.dataset.id
+ actions.close()
+ send('delete',id).catch(warn)
+}
+$('saveEdit').onclick=()=>{
+ const id=actions.dataset.id,value=$('editValue').value.trim()
+ if(!value)return
+ actions.close()
+ if(value!==messages.get(id)?.value)send('edit',id,value).catch(warn)
+}
+function updateQuotes(id){
+ for(const q of $('stream').querySelectorAll('button.quote'))if(q.dataset.ref===id)quote(q,id)
+ if(target===id){
+  if(messages.has(id))quote($('draft'),id)
+  else replyTo(null)
+ }
+}
+function removeMessage(id){
+ const m=messages.get(id)
+ if(!m)return
+ if($('viewer').dataset.id===id)$('viewer').close()
+ if(actions.dataset.id===id)actions.close()
+ const el=$(id),v=el.querySelector('audio,video')
+ if(v){v.pause();observer.unobserve(v)}
+ if(m.url)URL.revokeObjectURL(m.url)
+ messages.delete(id);el.remove()
+ if(state.hearts)delete state.hearts[id]
+ updateQuotes(id)
+ if(m.kind==='video')requestAnimationFrame(resumeRounds)
+}
+function messageStamp(m){
+ const time=new Date(m.time).toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit'})
+ return time+(m.edited?' ред.':'')+(m.expiry?' · до '+new Date(m.expiry).toLocaleString('ru',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'')
+}
+// Persist changes with the session ratchet and outbox so a restart cannot
+// acknowledge an edit or deletion without writing the corresponding history.
+async function changeMessage(op,id,value,mine){
+ const m=messages.get(id)
+ if(!m||m.mine!==mine||!['edit','delete'].includes(op))return commit()
+ if(op==='edit'&&(m.kind!=='text'||typeof value!=='string'||value.length>4000||!value.trim()))return commit()
+ if(op==='delete'&&state.hearts)delete state.hearts[id]
+ const edited=op==='edit'?{...m,edited:true,value}:null
+ state.session=b64(session.serialise())
+ const keyId='msg'+id
+ try{
+  const [,saved]=await seal('state',state)
+  const updated=edited&&(await seal(keyId,edited))[1]
+  await storage('readwrite',store=>{
+   store.put(saved,'state')
+   if(updated)store.put(updated,keyId)
+   else store.delete(keyId)
+   return db.promisifyRequest(store.transaction)
+  })
+ }catch{
+  active=false;alert('Не удалось сохранить изменение. Проверьте свободное место.');location.reload()
+  throw Error('Ошибка записи')
+ }
+ if(!edited){removeMessage(id);return}
+ if(!messages.has(id)){await del(keyId);return}
+ messages.set(id,edited)
+ const el=$(id),content=el.querySelector('.messageText')
+ content.replaceChildren();linkify(content,value)
+ el.querySelector('small').textContent=messageStamp(edited)
+ updateQuotes(id)
+}
 function gestures(el,m,single){
  let down,timer,last=0,delay,handled=false
- el.oncontextmenu=e=>{if(!e.target.closest('a,button')){e.preventDefault();replyTo(m.id)}}
+ el.oncontextmenu=e=>{if(!e.target.closest('a,button')){e.preventDefault();clearTimeout(timer);handled=true;openActions(m.id)}}
  el.onpointerdown=e=>{
  if(!e.isPrimary||e.target.closest('a,button'))return
  handled=false;down=[e.clientX,e.clientY]
- timer=setTimeout(()=>{handled=true;replyTo(m.id)},500)
+ timer=setTimeout(()=>{handled=true;openActions(m.id)},500)
  }
  el.onpointermove=e=>{
  if(!down)return
@@ -367,7 +539,7 @@ function show(m){
  const q=node('button','quote');q.dataset.ref=m.reply;quote(q,m.reply);el.append(q)
  }
  let single
- if(m.kind==='text')linkify(el,m.value)
+ if(m.kind==='text'){const content=node('span','messageText');linkify(content,m.value);el.append(content)}
  else{
  m.url=URL.createObjectURL(new Blob([raw(m.value)],{type:m.mime}))
  delete m.value
@@ -407,7 +579,7 @@ function show(m){
  single=()=>inspect(m)
  }
  }
- const detail=node('small','',new Date(m.time).toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit'})+(m.expiry?' · до '+new Date(m.expiry).toLocaleString('ru',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):''))
+ const detail=node('small','',messageStamp(m))
  const heart=node('button','heart');heart.onclick=()=>like(m.id)
  el.append(detail,heart);s.append(el);drawHeart(m.id);gestures(el,m,single)
  for(const q of s.querySelectorAll('button.quote:disabled'))if(q.dataset.ref===m.id)quote(q,m.id)
@@ -417,25 +589,30 @@ function bottom(){const s=$('stream');s.scrollTop=s.scrollHeight}
 setInterval(()=>{
  for(const [id,m] of messages){
  if(!m.expiry||m.expiry>Date.now())continue
- if($('viewer').dataset.id===id)$('viewer').close()
- const el=$(id),v=el.querySelector('audio,video')
- if(v){v.pause();observer.unobserve(v)}
- if(m.url)URL.revokeObjectURL(m.url)
- if(target===id)replyTo(null)
- messages.delete(id);el.remove();del('msg'+id)
- if(state.hearts)delete state.hearts[id]
- for(const q of $('stream').querySelectorAll('button.quote'))if(q.dataset.ref===id)quote(q,id)
+ removeMessage(id);del('msg'+id)
  }
 },500)
 async function queue(kind,value='',mime=''){
- const time=Date.now(),ttl=['hello','heart'].includes(kind)?0:+$('timer').value
- const m={kind,value,mime,time,expiry:ttl?time+ttl*1000:0,id:slot+':'+crypto.randomUUID()}
- if(kind==='heart'){
+ const control=kind==='edit'||kind==='delete'
+ const m={kind,value,mime,time:Date.now(),expiry:0,id:slot+':'+crypto.randomUUID()}
+ if(control){
+  const original=messages.get(value)
+  if(!original)return
+  if(!original.mine){
+   if(kind==='delete')await changeMessage(kind,value,'',false)
+   return
+  }
+  if(kind==='edit'&&(original.kind!=='text'||!mime.trim()||mime.length>4000))return
+  // Older clients safely ignore encrypted hello extensions instead of
+  // rejecting an unknown message type and blocking subsequent deliveries.
+  Object.assign(m,{kind:'hello',op:kind,target:value,value:mime,mime:'',expiry:original.expiry||0})
+ }else if(kind==='heart'){
  if(!messages.has(value))return
  m.target=value;m.on=!state.hearts?.[value]?.me;m.expiry=messages.get(value).expiry
  }else if(target&&kind!=='hello')m.reply=target
  const body=b64(Session.encrypt(session,enc.encode(JSON.stringify(m))).serialise())
- state.out.push({id:m.id,body,expiry:m.expiry,alert:!['hello','heart'].includes(kind)})
+ state.out.push({id:m.id,body,expiry:m.expiry,alert:!control&&!['hello','heart'].includes(kind)})
+ if(control)return changeMessage(kind,value,mime,true)
  if(kind==='heart')updateHeart(m,true)
  await commit(['hello','heart'].includes(kind)?null:{...m,mine:true})
  if(m.reply)replyTo(null)
@@ -453,12 +630,13 @@ async function receive(item){
  if(m.id!==item.id||!['hello','text','audio','video','photo','clip','heart'].includes(m.kind))throw Error('Ошибка проверки конверта')
  session=next;state.pre=null;state.seen.push(item.id);state.seen=state.seen.slice(-512)
  if(m.kind==='heart')updateHeart(m,false)
- await commit(['hello','heart'].includes(m.kind)?null:{...m,mine:false})
+ if(m.kind==='hello'&&m.op)await changeMessage(m.op,m.target,m.value,false)
+ else await commit(['hello','heart'].includes(m.kind)?null:{...m,mine:false})
  }
  await api('ack',{id:item.id})
 }
 async function sync(verify=false){
- if(!active)return
+ if(!active||document.hidden)return
  if(busy){if(verify)setTimeout(()=>sync(true),100);return}
  busy=true
  try{
@@ -525,14 +703,35 @@ async function send(...args){
  if(!active||!session)return
  if(!token)throw Error('Нет связи с сервером')
  busy=true
- try{await queue(...args);if(args[0]!=='heart')$('timer').value='0'}finally{busy=false}
+ try{await queue(...args)}finally{busy=false}
  sync()
 }
-$('line').oninput=()=>{typingUntil=$('line').value.trim()?Date.now()+4500:0;beat();$('send').hidden=!$('line').value.trim();$('mic').hidden=$('camera').hidden=!$('send').hidden}
+// Native soft wrapping keeps the draft, caret, pasted text and undo stack intact.
+function fitDraft(){
+ const line=$('line'),box=$('draftBox'),stream=$('stream')
+ if(!box.clientWidth)return
+ const stick=stream.scrollHeight-stream.scrollTop-stream.clientHeight<24
+ const ratio=Math.min(1,box.clientWidth/line.offsetWidth)
+ line.style.transform=ratio<1?'scaleX('+ratio+')':''
+ const top=line.scrollTop,end=line.selectionEnd===line.value.length
+ line.style.height='22px'
+ const height=Math.min(132,Math.max(22,line.scrollHeight))
+ line.style.height=height+'px'
+ line.scrollTop=end?line.scrollHeight:top
+ if(stick)bottom()
+}
+$('draftBox').onclick=e=>{if(e.target===$('draftBox'))$('line').focus()}
+new ResizeObserver(fitDraft).observe($('draftBox'))
+$('line').oninput=()=>{typingUntil=$('line').value.trim()?Date.now()+4500:0;beat();$('send').hidden=!$('line').value.trim();$('mic').hidden=$('camera').hidden=!$('send').hidden;fitDraft()}
 $('compose').onsubmit=async e=>{
  e.preventDefault();const v=$('line').value.trim();if(!v)return
+ // Dismiss the iOS keyboard within the send gesture, before any async work.
+ $('line').blur()
  $('line').value='';$('line').oninput()
- try{await send('text',v)}catch(err){warn(err)}
+ try{await send('text',v)}catch(err){
+  if(!$('line').value){$('line').value=v;$('line').oninput()}
+  warn(err)
+ }
 }
 let rec
 const release=stream=>stream?.getTracks().forEach(t=>t.stop())
