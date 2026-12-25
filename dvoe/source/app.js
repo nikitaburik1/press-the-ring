@@ -42,7 +42,7 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 27')
+ updateNote('Приложение обновлено · версия 28')
  history.replaceState(null,'',location.pathname)
 }
 async function api(path,data={}){
@@ -456,7 +456,7 @@ function linkify(el,str){
 const visibleRounds=new Set()
 let watching=null,playingVoice=null,playEpoch=0
 function previewRound(v){
- if(v.hasAttribute('src')&&v.isConnected&&v.paused&&!rec&&!document.hidden&&!watching&&visibleRounds.has(v))v.play().catch(()=>{})
+ if(v.hasAttribute('src')&&v.isConnected&&v.paused&&!rec&&!document.hidden&&!watching&&!playingVoice&&visibleRounds.has(v))v.play().catch(()=>{})
 }
 function resumeRounds(){
  if(rec||document.hidden||watching)return
@@ -679,9 +679,17 @@ function gestures(el,m,single){
  if(pulled&&dx>=48){replyTo(m.id);return}
  if(pulled||Math.hypot(dx,dy)>12)return
  const now=Date.now()
- if(now-last<330){suppressZoom=e.pointerType==='touch';clearTimeout(delay);last=0;if(m.kind==='video'&&watching?.parentElement===el)shrink(watching);like(m.id);return}
+ if(now-last<330){
+  suppressZoom=e.pointerType==='touch';clearTimeout(delay);last=0
+  if(m.kind==='video'){
+   if(watching?.parentElement===el)shrink(watching)
+   roundNodes.get(el.querySelector('video')).pending=null
+  }
+  if(playingVoice?.parentElement===el)playingVoice.pause()
+  like(m.id);return
+ }
  last=now
- if(single){if(m.kind==='video')single();else delay=setTimeout(single,335)}
+ if(single){if(m.kind==='video'||m.kind==='audio')single();else delay=setTimeout(single,335)}
  }
 }
 let decodeChain=Promise.resolve()
@@ -783,7 +791,17 @@ function mist(el){
 // (including a unique random file key) travels inside that queue only on send.
 let mediaReady=false,worker27,jobSeq=0
 const jobs=new Map(),moving=new Map(),roundNodes=new WeakMap()
-function fileJob(op,bytes,file,n){
+async function fileJob(op,bytes,file,n){
+ try{return await workerJob(op,bytes,file,n)}
+ catch(e){
+  if(op==='decode')return raw(bytes)
+  if(op!=='decrypt')throw e
+  const k=await sub.importKey('raw',raw(file.secret),'AES-GCM',false,['decrypt'])
+  return sub.decrypt({name:'AES-GCM',iv:new Uint8Array(bytes,0,12),
+   additionalData:enc.encode('both.round.1/'+file.id+'/'+n)},k,new Uint8Array(bytes,12))
+ }
+}
+function workerJob(op,bytes,file,n){
  return new Promise((resolve,reject)=>{
   if(!worker27){
    worker27=new Worker('./media.js?v=27')
@@ -908,6 +926,9 @@ function transfer(m,parts,tasks=[],sent=new Set()){
  moving.set(m.id,promise)
  promise.finally(()=>moving.delete(m.id))
 }
+function playbackType(m){
+ return (m.mime||'').split(';')[0].trim()
+}
 async function warmRound(v){
  const item=roundNodes.get(v)
  if(!item||item.loading||v.hasAttribute('src'))return
@@ -920,15 +941,18 @@ async function warmRound(v){
    if(!parts)return
    const decoded=[]
    await parallel27(parts.length,async i=>{decoded[i]=await fileJob('decrypt',parts[i],m.file,i)})
-   blob=new Blob(decoded,{type:m.mime})
+   blob=new Blob(decoded,{type:playbackType(m)})
   }else{
    const old=await open('msg'+m.id,await get('msg'+m.id))
-   blob=new Blob([await fileJob('decode',old.value)],{type:m.mime})
+   blob=new Blob([await fileJob('decode',old.value)],{type:playbackType(m)})
   }
   if(!item.near||!v.isConnected)return
   m.url=URL.createObjectURL(blob);v.preload='auto';v.src=m.url
-  previewRound(v)
- }catch{if(v.isConnected)warn('Не удалось прочитать кружок')}
+  const pending=item.pending
+  item.pending=null
+  if(pending&&pending.epoch===playEpoch&&visibleRounds.has(v)&&!document.hidden&&!rec)pending.play()
+  else previewRound(v)
+ }catch{item.pending=null;if(v.isConnected)warn('Не удалось прочитать кружок')}
  finally{item.loading=false}
 }
 const nearRounds=new IntersectionObserver(items=>{
@@ -936,6 +960,7 @@ const nearRounds=new IntersectionObserver(items=>{
   const item=roundNodes.get(v)
   if(!item)continue
   item.near=isIntersecting
+  if(!isIntersecting)item.pending=null
   clearTimeout(item.timer)
   if(isIntersecting)warmRound(v)
   else item.timer=setTimeout(()=>{
@@ -981,7 +1006,7 @@ function show(m,prepend=false){
  if(m.kind==='text'){const content=node('span','messageText');linkify(content,m.value);el.append(content)}
  else{
  if(m.kind!=='video'){
-  const mediaBlob=new Blob([raw(m.value)],{type:m.mime});m.url=URL.createObjectURL(mediaBlob)
+  const mediaBlob=new Blob([raw(m.value)],{type:playbackType(m)});m.url=URL.createObjectURL(mediaBlob)
   if(m.kind==='audio')m.audioBlob=mediaBlob
  }
  delete m.value
@@ -997,7 +1022,13 @@ function show(m,prepend=false){
  }
  single=()=>{
   if(!v.isConnected||rec)return
-  if(!v.hasAttribute('src')){warmRound(v);return}
+  if(!v.hasAttribute('src')){
+   quiet(v)
+   const item=roundNodes.get(v)
+   item.near=true;item.pending={epoch:++playEpoch,play:single}
+   warmRound(v);return
+  }
+  if(v.error)v.load()
   if(watching===v){shrink(v);return}
   quiet(v)
   watching=v
@@ -1030,7 +1061,21 @@ function show(m,prepend=false){
  waveReader.observe(el)
  voice.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();single()}}
  a.ontimeupdate=a.onpause=a.onplay=refresh;refresh()
- single=()=>{quiet(a);playingVoice=a;if(a.paused)a.play().catch(()=>warn('Не удалось воспроизвести запись'));else a.pause()}
+ a.onpause=a.onended=()=>{
+  refresh()
+  if(playingVoice===a&&a.paused){playingVoice=null;requestAnimationFrame(resumeRounds)}
+ }
+ single=()=>{
+  if(rec)return
+  if(!a.paused){a.pause();return}
+  quiet(a);playEpoch++;playingVoice=a
+  for(const v of visibleRounds)if(!v.paused)v.pause()
+  if(a.error)a.load()
+  a.play().catch(e=>{
+   if(playingVoice!==a||e.name==='AbortError')return
+   playingVoice=null;resumeRounds();warn('Не удалось воспроизвести голосовое. Попробуй ещё раз.')
+  })
+ }
  }else{
  el.classList.add('mediaMessage')
  const pic=node(m.kind==='photo'?'img':'video','attachment')
@@ -1314,13 +1359,55 @@ function trackRecording(e,finish){
  window.addEventListener('pagehide',cancel,options)
  return detach
 }
+// Keep a short-lived mono backup only during a voice capture. Some WebKit
+// sessions end without a usable final dataavailable event.
+function voiceBackup(){
+ const context=new AudioContext(),frames=[]
+ context.resume().catch(()=>{})
+ let mic,processor
+ return {
+  attach(stream){
+   if(context.state!=='running')context.resume().catch(()=>{})
+   mic=context.createMediaStreamSource(stream)
+   processor=context.createScriptProcessor(2048,1,1)
+   processor.onaudioprocess=e=>{
+    if(frames.length*2048<context.sampleRate*61)frames.push(e.inputBuffer.getChannelData(0).slice())
+   }
+   mic.connect(processor)
+   // Output remains zero, so the microphone never echoes.
+   processor.connect(context.destination)
+  },
+  close(){
+   if(processor)processor.onaudioprocess=null
+   processor?.disconnect();mic?.disconnect();context.close().catch(()=>{})
+  },
+  wav(){
+   const rate=context.sampleRate,stride=Math.max(1,Math.ceil(rate/24000))
+   const count=Math.floor(frames.length*2048/stride)
+   if(!count)return null
+   const buf=new ArrayBuffer(44+count*2),view=new DataView(buf)
+   const tag=(i,s)=>new Uint8Array(buf,i,4).set(enc.encode(s))
+   const u32=(i,v)=>view.setUint32(i,v,true),u16=(i,v)=>view.setUint16(i,v,true)
+   const hz=Math.round(rate/stride)
+   tag(0,'RIFF');u32(4,buf.byteLength-8);tag(8,'WAVE');tag(12,'fmt ')
+   u32(16,16);u16(20,1);u16(22,1);u32(24,hz);u32(28,hz*2);u16(32,2);u16(34,16)
+   tag(36,'data');u32(40,count*2)
+   for(let i=0,j=0;i<count;i++){
+    let sum=0
+    for(let n=0;n<stride;n++,j++)sum+=frames[j>>11][j&2047]
+    view.setInt16(44+2*i,Math.max(-1,Math.min(1,sum/stride))*32767,true)
+   }
+   return new Blob([buf],{type:'audio/wav'})
+  }
+ }
+}
 async function record(video,press){
  if(rec||!active)return
  const preview=$('preview'),flip=$('flip'),panel=$('record')
  let source,feed,output,recorder,tick,frame,canvas,ctx,closing=false,closed=false,front=true,discard=false,switching=false
  let detach=()=>{},returning=false
  const chunks=[]
- let stage
+ let stage,backup
  const pause=$('pauseRec'),torch=$('torch'),compose=$('compose'),ring=$('ring').querySelector('circle')
  let progress,pausedAt=0,pausedTime=0,started=0,readyTimer,cancelReady
  const size=540
@@ -1364,6 +1451,7 @@ async function record(video,press){
  function cleanup(){
   if(closed)return
   closed=true;closing=true;clearInterval(tick);cancelFrames();progress?.cancel()
+  backup?.close();backup=null
   release(feed);release(output);release(source);preview.srcObject=null
   restoreComposer()
   rec=false;beat();resumeRounds()
@@ -1374,6 +1462,7 @@ async function record(video,press){
   flip.disabled=$('finish').disabled=$('cancel').disabled=true
   if(video&&!cancel){paint();output.getVideoTracks()[0]?.requestFrame?.()}
   if(cancel){
+   chunks.length=0
    stage?.cancel()
    recorder.ondataavailable=recorder.onstop=recorder.onerror=null
    try{if(recorder.state!=='inactive')recorder.stop()}finally{cleanup()}
@@ -1453,6 +1542,7 @@ async function record(video,press){
    stop(cancel||performance.now()-started<180)
   })
   const acquiring=navigator.mediaDevices.getUserMedia({audio:true,video:video?constraints('user'):false})
+  if(!video)try{backup=voiceBackup()}catch{}
   $('line').blur()
   $('options').hidden=true
   panel.style.setProperty('--inputHeight',compose.offsetHeight+'px')
@@ -1491,16 +1581,18 @@ async function record(video,press){
    output.addTrack(source.getAudioTracks()[0])
    paint()
    flip.onclick=change
-  }else output=source
+  }else{
+   output=source
+   try{backup?.attach(source)}catch{}
+  }
   const mp4=video?'video/mp4':'audio/mp4'
   const opts={audioBitsPerSecond:64000}
-  const avc='video/mp4;codecs=avc1.42E01F,mp4a.40.2'
+
   if(video){
    opts.videoBitsPerSecond=840000
    opts.videoKeyFrameIntervalDuration=1200
   }
-  if(video&&MediaRecorder.isTypeSupported(avc))opts.mimeType=avc
-  else if(MediaRecorder.isTypeSupported(mp4))opts.mimeType=mp4
+  if(MediaRecorder.isTypeSupported(mp4))opts.mimeType=mp4
   try{recorder=new MediaRecorder(output,opts)}
   catch{
    delete opts.videoKeyFrameIntervalDuration
@@ -1512,14 +1604,24 @@ async function record(video,press){
   recorder.ondataavailable=e=>{if(e.data.size){chunks.push(e.data);stage?.add(e.data)}}
   recorder.onerror=()=>{stage?.cancel();discard=true;cleanup();warn('Запись прервалась. Попробуй ещё раз.')}
   recorder.onstop=async()=>{
-   const publish=closing&&!discard&&!closed
+   const publish=closing&&!discard&&!closed,voice=backup
    cleanup()
    if(!publish){stage?.cancel();return}
    try{
-    const blob=new Blob(chunks)
-    if(!blob.size||blob.size>8000000)throw Error('Запись пустая или превышает 8 МБ')
-    if(stage)await stage.finish(blob,chunks[0].type||recorder.mimeType)
-    else await send(video?'video':'audio',b64(await blob.arrayBuffer()),chunks[0].type||recorder.mimeType)
+    let blob=new Blob(chunks,{type:chunks[0]?.type||recorder.mimeType})
+    chunks.length=0
+    if(!video&&voice){
+     let usable=false
+     if(blob.size&&blob.size<=8000000)try{
+      const decoded=await new OfflineAudioContext(1,1,16000).decodeAudioData(await blob.arrayBuffer())
+      usable=decoded.length>0
+     }catch{}
+     if(!usable)blob=voice.wav()||blob
+    }
+    if(!blob.size)throw Error('Запись не получена. Удерживай кнопку чуть дольше.')
+    if(blob.size>8000000)throw Error('Запись больше 8 МБ. Запиши покороче.')
+    if(stage)await stage.finish(blob,blob.type)
+    else await send(video?'video':'audio',b64(await blob.arrayBuffer()),blob.type)
    }catch(e){stage?.cancel();warn(e)}
   }
   const finish=$('finish')
