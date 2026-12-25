@@ -37,7 +37,7 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 22')
+ updateNote('Приложение обновлено · версия 23')
  history.replaceState(null,'',location.pathname)
 }
 async function api(path,data={}){
@@ -398,14 +398,16 @@ function linkify(el,str){
  }
  el.append(str.slice(i))
 }
+const visibleRounds=new Set()
 function resumeRounds(){
  if(rec||document.hidden||document.querySelector('.watching'))return
- for(const video of document.querySelectorAll('.round'))if(video.getBoundingClientRect().bottom>0&&video.getBoundingClientRect().top<innerHeight)video.play().catch(()=>{})
+ for(const video of visibleRounds)if(video.isConnected)video.play().catch(()=>{})
 }
 const observer=new IntersectionObserver(items=>{
  for(const x of items){
  const v=x.target
- if(x.isIntersecting&&x.intersectionRatio>.25&&!document.hidden){if(!rec&&(!document.querySelector('.watching')||v.closest('.watching')))v.play().catch(()=>{});else v.pause()}
+ if(x.isIntersecting&&x.intersectionRatio>.25&&v.isConnected)visibleRounds.add(v);else visibleRounds.delete(v)
+ if(visibleRounds.has(v)&&!document.hidden){if(!rec&&(!document.querySelector('.watching')||v.closest('.watching')))v.play().catch(()=>{});else v.pause()}
  else{shrink(v);v.pause()}
  }
 },{root:$('stream'),threshold:[0,.25,.5]})
@@ -505,7 +507,7 @@ function removeMessage(id){
  if($('viewer').dataset.id===id)$('viewer').close()
  if(actions.dataset.id===id)closeMenu()
  const el=$(id),v=el.querySelector('audio,video')
- waveReader.unobserve(el);if(v){v.pause();observer.unobserve(v)}
+ waveReader.unobserve(el);if(v){visibleRounds.delete(v);v.pause();observer.unobserve(v)}
  if(m.url)URL.revokeObjectURL(m.url)
  messages.delete(id);el.remove()
  if(state.hearts)delete state.hearts[id]
@@ -876,10 +878,61 @@ $('compose').onsubmit=async e=>{
 }
 let rec
 const release=stream=>stream?.getTracks().forEach(t=>t.stop())
-async function record(video){
+let exitMotion
+function trackRecording(e,finish){
+ const panel=$('record'),holder=$('bar'),id=e.pointerId
+ const initialX=e.clientX,initialY=e.clientY
+ const listeners=new AbortController(),options={capture:true,signal:listeners.signal}
+ const leftLimit=Math.min(84,innerWidth*.21)
+ let active=true,paintFrame=0,left=0,up=0
+ function detach(){
+  active=false;listeners.abort();cancelAnimationFrame(paintFrame)
+  panel.classList.remove('holding','sliding','lifting')
+  panel.style.removeProperty('--pull');panel.style.removeProperty('--lift')
+ }
+ function cancel(){
+  if(!active)return
+  detach();finish(true)
+ }
+ function render(){
+  paintFrame=0
+  panel.classList.toggle('sliding',left>10)
+  panel.classList.toggle('lifting',up>10)
+  panel.style.setProperty('--pull',-left*.63+'px')
+  panel.style.setProperty('--lift',-up*.62+'px')
+ }
+ function move(ev){
+  if(ev.pointerId!==id||!active)return
+  const dx=Math.max(0,initialX-ev.clientX),dy=Math.max(0,initialY-ev.clientY)
+  left=dx>=dy?dx:0;up=dy>dx?dy:0
+  if(left>=leftLimit){panel.classList.add('swiped');cancel();return}
+  if(up>=64){
+   detach()
+   $('finish').animate([{translate:'0 -38px',scale:.94},{translate:'0 4px',scale:1.04,offset:.7},{translate:'0 0',scale:1}],{duration:245,easing:'ease-out'})
+   return
+  }
+  if(!paintFrame)paintFrame=requestAnimationFrame(render)
+ }
+ // Capture on the footer: its child composer becomes inert during recording.
+ panel.classList.add('holding')
+ try{holder.setPointerCapture(id)}catch{}
+ window.addEventListener('pointermove',move,options)
+ window.addEventListener('pointerup',ev=>{
+  if(ev.pointerId!==id)return
+  move(ev)
+  if(active){detach();finish(false)}
+ },options)
+ window.addEventListener('pointercancel',ev=>{if(ev.pointerId===id)cancel()},options)
+ holder.addEventListener('lostpointercapture',ev=>{if(ev.target===holder&&ev.pointerId===id)cancel()},options)
+ window.addEventListener('blur',cancel,options)
+ window.addEventListener('pagehide',cancel,options)
+ return detach
+}
+async function record(video,press){
  if(rec||!active)return
  const preview=$('preview'),flip=$('flip'),panel=$('record')
  let source,feed,output,recorder,tick,frame,canvas,ctx,closing=false,closed=false,front=true,discard=false,switching=false
+ let detach=()=>{},returning=false
  const chunks=[]
  const pause=$('pauseRec'),torch=$('torch'),compose=$('compose'),ring=$('ring').querySelector('circle')
  let progress,pausedAt=0,pausedTime=0,started=0,readyTimer,cancelReady
@@ -906,16 +959,31 @@ async function record(video){
   paint()
   frame=preview.requestVideoFrameCallback?preview.requestVideoFrameCallback(pump):requestAnimationFrame(pump)
  }
+ function restoreComposer(){
+  if(returning)return
+  returning=true;detach()
+  compose.inert=false;$('bar').classList.remove('capturing')
+  panel.classList.add('leaving')
+  const swipe=panel.classList.contains('swiped')
+  const motion=exitMotion=panel.animate([
+   {opacity:1,translate:swipe?'-40px 0':'0 0'},
+   {opacity:0,translate:swipe?'-115px 0':'0 4px'}
+  ],{duration:swipe?185:145,easing:'ease-out',fill:'forwards'})
+  motion.onfinish=()=>{
+   if(exitMotion!==motion)return
+   panel.hidden=true;motion.cancel();exitMotion=null
+  }
+ }
  function cleanup(){
   if(closed)return
   closed=true;closing=true;clearInterval(tick);cancelFrames();progress?.cancel()
   release(feed);release(output);release(source);preview.srcObject=null
-  panel.hidden=true;compose.inert=false;$('bar').classList.remove('capturing')
+  restoreComposer()
   rec=false;beat();resumeRounds()
  }
  function stop(cancel){
   if(closing)return
-  closing=true;discard=cancel;clearInterval(tick)
+  closing=true;discard=cancel;clearInterval(tick);restoreComposer()
   flip.disabled=$('finish').disabled=$('cancel').disabled=true
   if(video&&!cancel){paint();output.getVideoTracks()[0]?.requestFrame?.()}
   if(recorder.state!=='inactive')recorder.stop()
@@ -986,6 +1054,13 @@ async function record(video){
  }
  try{
   rec=true
+  exitMotion?.cancel();exitMotion=null
+  panel.classList.remove('leaving','swiped')
+  if(press)detach=trackRecording(press,cancel=>{
+   if(closing)return
+   if(!started){cleanup();return}
+   stop(cancel||performance.now()-started<180)
+  })
   const acquiring=navigator.mediaDevices.getUserMedia({audio:true,video:video?constraints('user'):false})
   $('line').blur()
   $('options').hidden=true
@@ -1000,8 +1075,9 @@ async function record(video){
   $('cancel').onclick=()=>recorder?stop(true):cleanup()
   compose.inert=true
   panel.hidden=false;$('bar').classList.add('capturing')
-  beat();quiet()
-  for(const v of document.querySelectorAll('.round'))v.pause()
+  beat()
+  for(const v of visibleRounds){if(!v.muted)shrink(v);v.pause()}
+  for(const a of document.querySelectorAll('#stream audio'))if(!a.paused)a.pause()
   source=await acquiring
   if(closed){release(source);return}
   if(!active||document.hidden){cleanup();return}
@@ -1033,7 +1109,19 @@ async function record(video){
     await send(video?'video':'audio',b64(await blob.arrayBuffer()),chunks[0].type||recorder.mimeType)
    }catch(e){warn(e)}
   }
-  $('finish').onclick=()=>stop(false)
+  const finish=$('finish')
+  let sendPointer=null
+  finish.onpointerdown=e=>{
+   if(e.isPrimary&&e.button===0&&!panel.classList.contains('holding'))sendPointer=e.pointerId
+  }
+  finish.onpointercancel=()=>{sendPointer=null}
+  finish.onpointerup=e=>{
+   if(sendPointer!==e.pointerId)return
+   sendPointer=null
+   const r=finish.getBoundingClientRect()
+   if(e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom)stop(false)
+  }
+  finish.onclick=e=>{if(e.detail===0)stop(false)}
   recorder.start()
   started=performance.now()
   if(video)progress=ring.animate([{strokeDashoffset:320.44245},{strokeDashoffset:0}],{duration:60000,fill:'forwards'})
@@ -1061,10 +1149,10 @@ for(const button of [$('mic'),$('camera')]){
  button.onpointerdown=e=>{
   if(!e.isPrimary||e.button!==0||rec)return
   e.preventDefault()
-  button.setPointerCapture(e.pointerId)
   button.animate([{scale:1},{scale:.92,offset:.35,backgroundColor:'#ffffff4a'},{scale:1.04,offset:.78},{scale:1}],{duration:190})
-  record(button.id==='camera')
+  record(button.id==='camera',e)
  }
+ button.oncontextmenu=e=>e.preventDefault()
  button.onclick=e=>{if(e.detail===0&&!rec)record(button.id==='camera')}
 }
 
