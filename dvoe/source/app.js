@@ -37,7 +37,7 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 16')
+ updateNote('Приложение обновлено · версия 17')
  history.replaceState(null,'',location.pathname)
 }
 async function api(path,data={}){
@@ -464,7 +464,7 @@ function removeMessage(id){
  const el=$(id),v=el.querySelector('audio,video')
  if(v){v.pause();observer.unobserve(v)}
  if(m.url)URL.revokeObjectURL(m.url)
- lensWatch.unobserve(el);lenses.delete(el);messages.delete(id);el.remove()
+ messages.delete(id);el.remove()
  if(state.hearts)delete state.hearts[id]
  updateQuotes(id)
  if(m.kind==='video')requestAnimationFrame(resumeRounds)
@@ -536,7 +536,6 @@ function show(m){
  const s=$('stream'),stick=s.scrollHeight-s.scrollTop-s.clientHeight<110||m.mine
  messages.set(m.id,m)
  const el=node('div','msg'+(m.mine?' mine':''));el.id=m.id
- lensWatch.observe(el)
  if(m.reply){
  const q=node('button','quote');q.dataset.ref=m.reply;quote(q,m.reply);el.append(q)
  }
@@ -878,6 +877,8 @@ function revealField(){
  const el=document.activeElement
  if(!el?.matches('#auth input'))return
  const vv=window.visualViewport
+ if(vv&&vv.height<innerHeight-100)$('auth').classList.add('keyboardSpace')
+ else return
  const target=(vv?.offsetTop||0)+Math.max(48,Math.min(110,((vv?.height||innerHeight)-175)/2))
  const dy=el.getBoundingClientRect().top-target
  if(Math.abs(dy)>3)window.scrollBy(0,dy)
@@ -976,8 +977,7 @@ bell.onclick=async()=>{
 
 // Only the current device reads the wallpaper. Keep it separate from chat events.
 const chat=$('chat'),paper=$('paper'),wallFile=$('wallFile')
-let photoRatio=1,storedRatio=1
-let selected='mist',savedWall='mist',savedPhoto='',previewPhoto='',photoBytes,bgRevision=0
+let selected='mist',savedWall='mist',savedPhoto='',previewPhoto='',photoBytes
 function paintWall(mode){
  selected=mode
  chat.dataset.wall=mode
@@ -986,14 +986,12 @@ function paintWall(mode){
  chat.style.setProperty('--photo',value)
  paper.style.setProperty('--photo',value)
  for(const b of paper.querySelectorAll('[data-wall]'))b.setAttribute('aria-pressed',String(b.dataset.wall===mode))
- bgRevision++;scheduleGlass()
 }
 async function loadWallpaper(){
  try{
   const encrypted=await get('wallpaper')
   if(encrypted){
-   const {mode,photo,ratio}=await open('wallpaper',encrypted)
-   storedRatio=photoRatio=ratio||1
+   const {mode,photo}=await open('wallpaper',encrypted)
    if(photo)savedPhoto=URL.createObjectURL(new Blob([raw(photo)],{type:'image/jpeg'}))
    if(mode==='leaves'||(mode==='photo'&&savedPhoto))savedWall=mode
   }
@@ -1010,7 +1008,7 @@ $('wall').onclick=$('fromMenu').onclick=pickPaper
 $('paperClose').onclick=()=>paper.close()
 paper.onclose=()=>{
  if(previewPhoto)URL.revokeObjectURL(previewPhoto)
- previewPhoto='';photoRatio=storedRatio;photoBytes=null;paintWall(savedWall)
+ previewPhoto='';photoBytes=null;paintWall(savedWall)
 }
 for(const btn of paper.querySelectorAll('[data-wall]'))btn.onclick=()=>{
  const mode=btn.dataset.wall
@@ -1038,7 +1036,7 @@ wallFile.onchange=async()=>{
   const bytes=b64(await blob.arrayBuffer())
   if(!paper.open)return
   if(previewPhoto)URL.revokeObjectURL(previewPhoto)
-  photoRatio=canvas.width/canvas.height;previewPhoto=URL.createObjectURL(blob);photoBytes=bytes
+  previewPhoto=URL.createObjectURL(blob);photoBytes=bytes
   paintWall('photo');$('wallHint').textContent='Фото останется на этом устройстве'
  }catch{$('wallHint').textContent='Выбери другое фото в JPEG или PNG до 35 МБ'}
  finally{URL.revokeObjectURL(url);$('applyWall').disabled=$('pickWall').disabled=false}
@@ -1048,53 +1046,13 @@ $('applyWall').onclick=async()=>{
  $('applyWall').disabled=true
  try{
   const photo=mode==='photo'?(photoBytes||(await open('wallpaper',await get('wallpaper'))).photo):null
-  await setMany([await seal('wallpaper',{mode,photo,ratio:photoRatio})])
+  await setMany([await seal('wallpaper',{mode,photo})])
   if(mode!=='photo'||previewPhoto){
    if(savedPhoto)URL.revokeObjectURL(savedPhoto)
    savedPhoto=mode==='photo'?previewPhoto:''
    if(savedPhoto)previewPhoto=''
   }
-  storedRatio=photoRatio;savedWall=mode;paper.close()
+  savedWall=mode;paper.close()
  }catch{$('wallHint').textContent='Не удалось сохранить обои. Проверь свободное место.'}
  finally{$('applyWall').disabled=false}
 }
-
-// The lens samples the wallpaper in viewport coordinates, with progressively
-// stronger displacement towards its edge. No screen captures or media access.
-const lenses=new Set()
-let glassFrame=0
-function scheduleGlass(){if(!glassFrame)glassFrame=requestAnimationFrame(positionGlass)}
-const lensWatch=new IntersectionObserver(items=>{
- for(const item of items){
-  if(item.isIntersecting)lenses.add(item.target)
-  else lenses.delete(item.target)
- }
- scheduleGlass()
-})
-function positionGlass(){
- glassFrame=0
- const area=chat.hidden?$('gate'):chat
- const a=area.getBoundingClientRect()
- const batch=[]
- for(const n of lenses){
-  if(!n.isConnected){lenses.delete(n);continue}
-  const b=n.getBoundingClientRect()
-  if(b.width&&b.height&&b.bottom>0&&b.top<innerHeight)batch.push([n,b])
- }
- for(const [n,b] of batch){
-  const pos=[b.left-a.left,b.top-a.top,b.width,b.height,a.width,a.height,bgRevision].join('/')
-  if(n.dataset.pos===pos)continue
-  n.dataset.pos=pos
-  const ratio=chat.hidden||selected==='leaves'?768/1792:selected==='photo'?photoRatio:a.width/a.height
-  const w=Math.max(a.width,a.height*ratio),h=Math.max(a.height,a.width/ratio)
-  const scale=1+Math.min(.18,14/Math.max(b.width,b.height))
-  const x=a.left-b.left+(a.width-w)*.5
-  const y=a.top-b.top+(a.height-h)*.5
-  n.style.setProperty('--lens-size',w*scale+'px '+h*scale+'px')
-  n.style.setProperty('--lens-pos',(x*scale-b.width*(scale-1)/2)+'px '+(y*scale-b.height*(scale-1)/2)+'px')
- }
-}
-for(const e of [$('entryPanel'),$('compose'),$('pair')]){lensWatch.observe(e);new ResizeObserver(scheduleGlass).observe(e)}
-$('stream').addEventListener('scroll',scheduleGlass,{passive:true})
-new ResizeObserver(scheduleGlass).observe($('stream'))
-window.addEventListener('resize',scheduleGlass)
