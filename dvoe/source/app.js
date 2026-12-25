@@ -37,7 +37,7 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 24')
+ updateNote('Приложение обновлено · версия 25')
  history.replaceState(null,'',location.pathname)
 }
 async function api(path,data={}){
@@ -241,6 +241,7 @@ async function login(saved){
  $('forget').hidden=!remembered
  $('entryStatus').textContent=remembered?'Автовход включён. Любой, кто разблокировал телефон, может открыть чат.':'Для входа нужен пароль.'
  if(state.session)session=Session.deserialise(identity,raw(state.session))
+ applyFont(await get('messageSize').catch(()=>16))
  const history=[]
  for(const [id,v] of await entries())if(id.startsWith('msg'))history.push(await open(id,v))
  peer={name:state.peerName||'Собеседник'};history.sort((a,b)=>a.time-b.time).forEach(show)
@@ -1532,7 +1533,7 @@ for(const el of document.querySelectorAll('.gleam')){
  el.onpointermove=light
  el.onpointerleave=el.onpointerup=el.onpointercancel=()=>el.classList.remove('glow')
 }
-for(const el of [$('peerAvatar'),photoButton,$('bell'),$('wall')]){
+for(const el of [$('peerAvatar'),photoButton,$('bell'),$('wall'),$('fontButton')]){
  el.addEventListener('pointerdown',()=>el.animate([{scale:'1'},{scale:'.9',offset:.35},{scale:'1.045',offset:.74},{scale:'1'}],{duration:185}))
 }
 $('pEdit').onclick=()=>{
@@ -1587,3 +1588,23 @@ $('profileForm').onsubmit=async e=>{
  }catch(err){$('handleHint').textContent=err.message}
  finally{$('saveCard').disabled=$('discard').disabled=$('pickAvatar').disabled=false}
 }
+
+const fontSheet=$('fontSheet'),fontRange=$('fontRange')
+function applyFont(value){
+ const size=Number.isInteger(value)&&value>=12&&value<=26?value:16
+ fontRange.value=String(size)
+ document.documentElement.style.setProperty('--chatSize',size+'px')
+}
+function saveFont(){
+ set('messageSize',fontRange.valueAsNumber).catch(()=>warn('Не удалось сохранить размер шрифта'))
+}
+$('fontButton').onclick=()=>fontSheet.showModal()
+$('fontBack').onclick=()=>fontSheet.close()
+fontSheet.onclick=e=>{if(e.target===fontSheet&&e.clientY<fontSheet.getBoundingClientRect().top)fontSheet.close()}
+fontRange.oninput=()=>{
+ const stream=$('stream'),end=stream.scrollHeight-stream.scrollTop-stream.clientHeight<30
+ applyFont(fontRange.valueAsNumber)
+ if(end)bottom()
+}
+fontRange.onchange=saveFont
+$('fontReset').onclick=()=>{fontRange.value='16';fontRange.oninput();saveFont()}

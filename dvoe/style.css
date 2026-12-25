@@ -343,3 +343,28 @@ main:has(#paper[open]) #portrait{visibility:hidden}
 #stream .mediaMessage .mist{border-radius:17px}
 #compose #line{user-select:text;-webkit-user-select:text;-webkit-touch-callout:default;touch-action:auto}
 #compose #draftBox{overflow:visible}
+
+#dock{width:min(78vw,300px)}
+#dock #bell,#dock #wall,#dock #fontButton{width:33.333%}
+#dock #fontButton{height:54px;padding:0;background:none;color:#40385e;font-size:23px;font-weight:500;letter-spacing:-1px}
+#dock::after{background:linear-gradient(#fff8,#fff8) 34% center/1px 26px no-repeat,linear-gradient(#fff8,#fff8) 66% center/1px 26px no-repeat}
+#stream .msg,.examples .msg{font-size:var(--chatSize,16px)}
+#stream .msg>.quote{font-size:max(11px,calc(var(--chatSize,16px)*.75))}
+#stream .msg>.quote b{font-size:max(10px,calc(var(--chatSize,16px)*.6875))}
+#fontSheet{width:min(94vw,420px);padding:18px;margin:auto auto max(14px,env(safe-area-inset-bottom));border:0;border-radius:32px;background:linear-gradient(145deg,#272334ec,#242132dc);color:white;-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);box-shadow:inset 0 1px 1px #fff5,0 12px 45px #251d473d;animation:menuIn .22s}
+#fontSheet::backdrop{background:#15102355}
+.fontNav{display:grid;grid-template-columns:44px 1fr 44px;align-items:center}
+#fontTitle{font-size:17px;text-align:center;margin:0}
+#fontSheet button{color:white;background:#ffffff16;border-radius:25px}
+#fontBack{display:grid;place-items:center;width:44px;height:44px;padding:0}
+.examples{margin:18px 0;min-height:145px;display:flex;flex-direction:column;justify-content:center}
+.examples .msg{background:#ffffff17;color:white;margin-block:4px;line-height:1.26}
+.examples .mine{background:linear-gradient(115deg,#c5afff52,#f7bdd646)}
+.fontScale{display:flex;gap:12px;align-items:center;border-radius:23px;background:#ffffff15;padding:6px 15px;margin:0 0 12px;font-weight:500;color:#fff9}
+.fontScale span:last-child{font-size:25px}
+#fontRange{appearance:none;-webkit-appearance:none;min-width:0;height:46px;background:transparent;padding:0;margin:0;touch-action:pan-y}
+#fontRange::-webkit-slider-runnable-track{height:5px;border-radius:6px;background:#ddd5f18c}
+#fontRange::-webkit-slider-thumb{-webkit-appearance:none;width:30px;height:23px;margin-top:-9px;border-radius:15px;background:white;box-shadow:0 2px 6px #0004}
+#fontRange::-moz-range-track{height:5px;background:#ddd5f18c}
+#fontRange::-moz-range-thumb{width:30px;height:23px;background:white;border-radius:15px}
+#fontSheet #fontReset{width:100%;font-size:14px;color:#ded2ff;font-weight:500}
