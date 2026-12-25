@@ -76,9 +76,8 @@ main:has(#gate:not([hidden])){height:auto;min-height:100dvh;overflow:visible}
 #compose{align-items:flex-end}
 #compose>button{flex:none;min-height:44px}
 #draftBox{flex:1 1 0;min-width:0;overflow:clip;padding:11px 0}
-#compose #line{display:block;box-sizing:content-box;width:calc(36ch - 24.4px);min-height:22px;max-height:132px;margin:0;padding:0 2px;border:0;border-radius:0;resize:none;transform-origin:left center;color:inherit;font:16px/22px ui-monospace,Menlo,Consolas,monospace;font-variant-ligatures:none;letter-spacing:-.7px;word-break:break-all;white-space:break-spaces;overflow-wrap:anywhere;overflow-x:hidden;overflow-y:auto;scrollbar-width:none;overscroll-behavior-y:contain;touch-action:pan-y;tab-size:2}
+#compose #line{display:block;box-sizing:border-box;width:100%;min-height:22px;max-height:132px;margin:0;padding:0 2px;border:0;border-radius:0;resize:none;color:inherit;font:inherit;line-height:22px;letter-spacing:normal;word-break:normal;white-space:break-spaces;overflow-wrap:anywhere;overflow-x:hidden;overflow-y:auto;scrollbar-width:none;overscroll-behavior-y:contain;touch-action:pan-y;tab-size:2}
 #compose #line::-webkit-scrollbar{display:none}
-#compose #line:placeholder-shown{width:100%;font-family:inherit;letter-spacing:normal}
 #compose #line:focus{outline:none}
 #compose:focus-within{box-shadow:0 0 0 1px #6744c333}
 

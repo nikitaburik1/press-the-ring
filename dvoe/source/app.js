@@ -37,7 +37,7 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 14')
+ updateNote('Приложение обновлено · версия 15')
  history.replaceState(null,'',location.pathname)
 }
 async function api(path,data={}){
@@ -707,12 +707,38 @@ async function send(...args){
  sync()
 }
 // Native soft wrapping keeps the draft, caret, pasted text and undo stack intact.
+// Limit native wrapping by measuring the text in the unchanged system font.
+// Never insert formatting into the draft, even when copying or sending a URL.
+const draftMeasure=document.createElement('canvas').getContext('2d')
+const units=typeof Intl.Segmenter==='function'?new Intl.Segmenter('ru',{granularity:'grapheme'}):null
+let lastDraft='',lastFont='',draftLimit=Infinity
+function wrapLimit(line){
+ const text=line.value
+ if(text.length<=36){lastDraft='';draftLimit=Infinity;return Infinity}
+ const style=getComputedStyle(line)
+ const font=style.fontWeight+' '+style.fontSize+' '+style.fontFamily
+ if(lastDraft===text&&lastFont===font)return draftLimit
+ draftMeasure.font=font
+ const append=font===lastFont&&text.startsWith(lastDraft)
+ let width=append?draftLimit:Infinity
+ const offsets=[]
+ for(const {index,segment} of units?units.segment(text):Array.from(text.matchAll(/./gs),m=>({index:m.index,segment:m[0]}))){
+  if(segment==='\n'){offsets.length=0;continue}
+  offsets.push(index)
+  if(offsets.length<37)continue
+  const start=offsets.shift(),end=index+segment.length
+  if(append&&end<=lastDraft.length)continue
+  width=Math.min(width,draftMeasure.measureText(text.slice(start,end)).width)
+ }
+ lastDraft=text;lastFont=font;draftLimit=width
+ return width
+}
 function fitDraft(){
  const line=$('line'),box=$('draftBox'),stream=$('stream')
  if(!box.clientWidth)return
  const stick=stream.scrollHeight-stream.scrollTop-stream.clientHeight<24
- const ratio=Math.min(1,box.clientWidth/line.offsetWidth)
- line.style.transform=ratio<1?'scaleX('+ratio+')':''
+ const limit=wrapLimit(line)
+ line.style.maxWidth=Number.isFinite(limit)?Math.max(4,limit+4-0.5)+'px':''
  const top=line.scrollTop,end=line.selectionEnd===line.value.length
  line.style.height='22px'
  const height=Math.min(132,Math.max(22,line.scrollHeight))
