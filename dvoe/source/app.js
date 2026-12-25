@@ -5,8 +5,13 @@ let storage=db.createStore('both-chat-v4','vault')
 const get=k=>db.get(k,storage),set=(k,v)=>db.set(k,v,storage),setMany=rows=>db.setMany(rows,storage),entries=()=>db.entries(storage),del=k=>db.del(k,storage)
 const $=id=>document.getElementById(id),enc=new TextEncoder(),dec=new TextDecoder(),sub=crypto.subtle
 const {IdentityKeyPair,PreKey,PreKeyBundle}=P.keys,{Session}=P.session
-function b64(bytes){const a=new Uint8Array(bytes);let s='';for(let i=0;i<a.length;i+=16384)s+=String.fromCharCode(...a.subarray(i,i+16384));return btoa(s)}
-const raw=s=>Uint8Array.from(atob(s),x=>x.charCodeAt(0)).buffer
+function b64(bytes){const a=new Uint8Array(bytes);if(a.toBase64)return a.toBase64();let s='';for(let i=0;i<a.length;i+=16384)s+=String.fromCharCode(...a.subarray(i,i+16384));return btoa(s)}
+function raw(s){
+ if(Uint8Array.fromBase64)return Uint8Array.fromBase64(s).buffer
+ const str=atob(s),a=new Uint8Array(str.length)
+ for(let i=0;i<str.length;i++)a[i]=str.charCodeAt(i)
+ return a.buffer
+}
 const random=n=>crypto.getRandomValues(new Uint8Array(n))
 let token,slot,key,state,identity,profile,peer,session,exclusive,toast,busy=false,active=false
 function warn(e){$('error').hidden=false;$('error').textContent=e.message||String(e);clearTimeout(toast);toast=setTimeout(()=>$('error').hidden=true,6000)}
@@ -37,7 +42,7 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 26')
+ updateNote('Приложение обновлено · версия 27')
  history.replaceState(null,'',location.pathname)
 }
 async function api(path,data={}){
@@ -60,7 +65,10 @@ async function open(id,{iv,c}){return JSON.parse(dec.decode(await sub.decrypt({n
 async function commit(msg){
  state.session=session?b64(session.serialise()):null
  const rows=[await seal('state',state)]
- if(msg)rows.push(await seal('msg'+msg.id,msg))
+ if(msg){
+  rows.push(await seal('msg'+msg.id,msg))
+  if(isOldMedia(msg))rows.push(await seal('summary'+msg.id,{...msg,value:'',lazy:true}))
+ }
  try{await setMany(rows)}catch{active=false;alert('Не удалось сохранить данные. Проверьте свободное место.');location.reload();throw Error('Ошибка записи')}
  if(msg)show(msg)
 }
@@ -206,7 +214,7 @@ async function login(saved){
  }
  const registering=!$('extra').hidden
  let response
- const credentials={version:11,slot:profile.slot||(!registering?1:undefined),name,pass:proof,device:state.device,bundle:profile.bundle,invite:registering?$('invite').value.trim():''}
+ const credentials={media:27,version:11,slot:profile.slot||(!registering?1:undefined),name,pass:proof,device:state.device,bundle:profile.bundle,invite:registering?$('invite').value.trim():''}
  $('enter').textContent='Подключаемся…'
  try{
   response=await api('auth',credentials)
@@ -243,8 +251,27 @@ async function login(saved){
  if(state.session)session=Session.deserialise(identity,raw(state.session))
  applyFont(await get('messageSize').catch(()=>16))
  const history=[]
- for(const [id,v] of await entries())if(id.startsWith('msg'))history.push(await open(id,v))
- peer={name:state.peerName||'Собеседник'};history.sort((a,b)=>a.time-b.time).forEach(show)
+ const allKeys=new Set(await db.keys(storage))
+ const ids=[...allKeys].filter(id=>String(id).startsWith('msg'))
+ for(let i=0;i<ids.length;i+=4){
+  await Promise.all(ids.slice(i,i+4).map(async id=>{
+   const summary='summary'+id.slice(3)
+   const source=allKeys.has(summary)?summary:id
+   const m=await open(source,await get(source))
+   if(isOldMedia(m)&&source===id){
+    m.value='';m.lazy=true
+    await setMany([await seal(summary,m)]).catch(()=>{})
+   }
+   if(m.expiry&&m.expiry<=Date.now()){db.delMany([id,summary],storage).catch(()=>{});return}
+   history.push(m)
+  }))
+ }
+ peer={name:state.peerName||'Собеседник'}
+ for(const m of history.sort((a,b)=>a.time-b.time)){
+  messages.set(m.id,m);older.push(m.id)
+  if(m.file&&!m.mine&&!allKeys.has('film'+m.id))transfer(m)
+ }
+ await loadOlder()
  await loadWallpaper();refreshCards();paintPin()
  peer=null;$('gate').hidden=true;$('chat').hidden=false;active=true
  if(!token){
@@ -345,10 +372,37 @@ function quote(btn,id){
  btn.replaceChildren()
  btn.disabled=!m
  if(!m){btn.textContent='Сообщение недоступно';return}
- btn.append(node('b','',m.mine?'Вы':displayName(peer.name)),node('span','',excerpt(m)))
+ btn.append(node('b','',m.mine?'Вы':displayName(peer?.name||state.peerName)),node('span','',excerpt(m)))
  btn.onclick=()=>jump(id)
 }
-function jump(id){
+const older=[]
+let paging
+function isOldMedia(m){return !m.file&&['video','audio','photo','clip'].includes(m.kind)}
+async function loadOlder(){
+ if(paging)return paging
+ if(!older.length)return
+ paging=(async()=>{
+  const stream=$('stream'),batch=older.splice(-32)
+  for(const id of batch){
+   const m=messages.get(id)
+   if(!m?.lazy||m.kind==='video')continue
+   const v=await get('msg'+id)
+   if(v)m.value=(await open('msg'+id,v)).value
+  }
+  const first=stream.firstElementChild,top=first?.getBoundingClientRect().top
+  for(const id of batch.reverse()){
+   const m=messages.get(id)
+   if(m)show(m,true)
+  }
+  if(first)stream.scrollTop+=first.getBoundingClientRect().top-top
+ })()
+ try{await paging}finally{paging=null}
+}
+$('stream').addEventListener('scroll',()=>{
+ if($('stream').scrollTop<180&&older.length&&!paging)loadOlder().catch(warn)
+},{passive:true})
+async function jump(id){
+ while(!$(id)&&messages.has(id)&&(older.length||paging))await loadOlder()
  const el=$(id)
  if(!el)return
  const s=$('stream')
@@ -402,7 +456,7 @@ function linkify(el,str){
 const visibleRounds=new Set()
 let watching=null,playingVoice=null,playEpoch=0
 function previewRound(v){
- if(v.isConnected&&v.paused&&!rec&&!document.hidden&&!watching&&visibleRounds.has(v))v.play().catch(()=>{})
+ if(v.hasAttribute('src')&&v.isConnected&&v.paused&&!rec&&!document.hidden&&!watching&&visibleRounds.has(v))v.play().catch(()=>{})
 }
 function resumeRounds(){
  if(rec||document.hidden||watching)return
@@ -532,10 +586,15 @@ function removeMessage(id){
  if(!m)return
  if($('viewer').dataset.id===id)$('viewer').close()
  if(actions.dataset.id===id)closeMenu()
- const el=$(id),v=el.querySelector('audio,video')
- waveReader.unobserve(el);if(v){if(v===watching)shrink(v);if(v===playingVoice)playingVoice=null;visibleRounds.delete(v);v.pause();observer.unobserve(v)}
+ const el=$(id),v=el?.querySelector('audio,video')
+ if(el)waveReader.unobserve(el);if(v){if(v===watching)shrink(v);if(v===playingVoice)playingVoice=null;visibleRounds.delete(v);v.pause();observer.unobserve(v)}
+ if(m.kind==='video'){
+  if(v)nearRounds.unobserve(v);clearTimeout(roundNodes.get(v)?.timer);roundNodes.delete(v)
+  db.delMany(['film'+id,'summary'+id],storage).catch(()=>{})
+  if(m.file&&!m.mine)api('drop',{received:true,id:m.file.id}).catch(()=>{})
+ }
  if(m.url)URL.revokeObjectURL(m.url)
- messages.delete(id);el.unmist?.();el.remove()
+ messages.delete(id);el?.unmist?.();el?.remove()
  if(state.hearts)delete state.hearts[id]
  updateQuotes(id)
  if(m.kind==='video')requestAnimationFrame(resumeRounds)
@@ -560,7 +619,7 @@ async function changeMessage(op,id,value,mine){
   await storage('readwrite',store=>{
    store.put(saved,'state')
    if(updated)store.put(updated,keyId)
-   else store.delete(keyId)
+   else {store.delete(keyId);store.delete('summary'+id);store.delete('film'+id)}
    return db.promisifyRequest(store.transaction)
   })
  }catch{
@@ -570,6 +629,7 @@ async function changeMessage(op,id,value,mine){
  if(!edited){removeMessage(id);return}
  if(!messages.has(id)){await del(keyId);return}
  messages.set(id,edited)
+ if(!$(id)){updateQuotes(id);return}
  const el=$(id),content=el.querySelector('.messageText')
  content.replaceChildren();linkify(content,value)
  el.querySelector('small').textContent=messageStamp(edited)
@@ -718,9 +778,200 @@ function mist(el){
  cover.onpointercancel=cover.onpointerup=e=>{e.stopPropagation();last=null}
  cover.oncontextmenu=e=>{e.preventDefault();e.stopPropagation()}
 }
-function show(m){
+
+// Round files are independent of the ordered Proteus queue. The manifest
+// (including a unique random file key) travels inside that queue only on send.
+let mediaReady=false,worker27,jobSeq=0
+const jobs=new Map(),moving=new Map(),roundNodes=new WeakMap()
+function fileJob(op,bytes,file,n){
+ return new Promise((resolve,reject)=>{
+  if(!worker27){
+   worker27=new Worker('./media.js?v=27')
+   worker27.onmessage=({data})=>{
+    const job=jobs.get(data.job);jobs.delete(data.job)
+    if(data.error)job.reject(Error('Не удалось проверить видео'));else job.resolve(data.result)
+   }
+   worker27.onerror=()=>{worker27.terminate();worker27=null;for(const j of jobs.values())j.reject(Error('Модуль видео недоступен'));jobs.clear()}
+  }
+  const job=++jobSeq
+  jobs.set(job,{resolve,reject})
+  worker27.postMessage({job,op,bytes,id:file?.id,secret:file?raw(file.secret):null,n})
+ })
+}
+const wait27=ms=>new Promise(r=>setTimeout(r,ms))
+let slots27=0
+async function part27(file,n,bytes){
+ while(slots27>=3)await wait27(50)
+ slots27++
+ try{
+  const r=await fetch(API+'/part?id='+file.id+'&n='+n+'&put='+(bytes?1:0),{
+   method:'POST',credentials:'omit',redirect:'error',headers:{'Content-Type':'application/octet-stream','X-Duo':token},
+   body:bytes||new Uint8Array(1),signal:AbortSignal.timeout(25000)
+  })
+  if(!r.ok)throw Error('Часть видео недоступна')
+  return bytes?r.json():r.arrayBuffer()
+ }finally{slots27--}
+}
+async function parallel27(count,fn){
+ let cursor=0
+ const run=async()=>{while(cursor<count)await fn(cursor++)}
+ await Promise.all([run(),run()])
+}
+function stageRound(){
+ const file={id:crypto.randomUUID(),secret:b64(random(32))}
+ const tasks=[],sent=new Set(),parts=[]
+ let cancelled=false,begin
+ function add(blob){
+  for(let offset=0;offset<blob.size;offset+=262144){
+   const n=tasks.length,piece=blob.slice(offset,offset+262144)
+   tasks.push((async()=>{
+    if(n>=80||cancelled)return
+    const job=piece.arrayBuffer().then(b=>fileJob('encrypt',b,file,n)).then(bytes=>parts[n]=bytes)
+    encrypted.push(job.catch(()=>null));const bytes=await job
+    if(cancelled)return
+    begin??=api('begin',{id:file.id})
+    await begin
+    if(cancelled)return
+    await part27(file,n,bytes);sent.add(n)
+   })().catch(()=>{}))
+  }
+ }
+ async function cancel(){
+  cancelled=true
+  await Promise.all(tasks)
+  if(begin)api('drop',{id:file.id}).catch(()=>{})
+ }
+ async function finish(blob,mime){
+  const reply=target
+  if(reply)replyTo(null)
+  const m={kind:'video',id:slot+':'+crypto.randomUUID(),time:Date.now(),expiry:0,mime,value:'',mine:true,file,pending:true,reply}
+  file.count=tasks.length;file.size=blob.size
+  // Local save waits for encryption only, never for a slow upload.
+  await Promise.all(encrypted)
+  if(!file.count||file.count>80||parts.filter(Boolean).length!==file.count){
+   cancel();return send('video',b64(await blob.arrayBuffer()),mime)
+  }
+  await setMany([await seal('msg'+m.id,m),['film'+m.id,parts]])
+  show(m)
+  transfer(m,parts,tasks,sent)
+ }
+ const encrypted=[]
+ return {add,cancel,finish}
+}
+function transfer(m,parts,tasks=[],sent=new Set()){
+ if(moving.has(m.id))return
+ const promise=(async()=>{
+  await Promise.all(tasks)
+  const f=m.file
+  for(let retry=0;messages.has(m.id);retry++){
+   try{
+    if(!token||!active||document.hidden){await wait27(800);retry--;continue}
+    if(m.mine){
+     const result=await api('begin',{id:f.id})
+     if(!result.count){
+      parts??=await get('film'+m.id)
+      await parallel27(f.count,async n=>{
+       if(!sent.has(n)&&messages.has(m.id)){await part27(f,n,parts[n]);sent.add(n)}
+      })
+      if(!messages.has(m.id))break
+      await api('finish',{id:f.id,count:f.count})
+     }
+     if(!messages.has(m.id))break
+     await send('publish',m.id)
+    }else{
+     parts??=[]
+     await parallel27(f.count,async n=>{
+      if(!messages.has(m.id)||parts[n])return
+      const bytes=await part27(f,n)
+      if(bytes.byteLength>262172)throw Error()
+      await fileJob('decrypt',bytes,f,n)
+      parts[n]=bytes
+     })
+     if(!messages.has(m.id))break
+     if(parts.reduce((sum,b)=>sum+b.byteLength-28,0)!==f.size)throw Error()
+     await set('film'+m.id,parts)
+     if(!messages.has(m.id)){await del('film'+m.id);break}
+     api('drop',{received:true,id:f.id}).catch(()=>{})
+    }
+    $(m.id)?.classList.remove('transferring')
+    const v=$(m.id)?.querySelector('video')
+    if(v&&roundNodes.get(v)?.near)warmRound(v)
+    return
+   }catch{
+    if(retry===1)warn('Повторяем передачу кружка…')
+    if(m.mine)sent.clear()
+    await wait27(Math.min(30000,1000*2**Math.min(5,retry)))
+   }
+  }
+  if(m.mine)api('drop',{id:f.id}).catch(()=>{})
+ })()
+ moving.set(m.id,promise)
+ promise.finally(()=>moving.delete(m.id))
+}
+async function warmRound(v){
+ const item=roundNodes.get(v)
+ if(!item||item.loading||v.hasAttribute('src'))return
+ const {m}=item
+ item.loading=true
+ try{
+  let blob
+  if(m.file){
+   const parts=await get('film'+m.id)
+   if(!parts)return
+   const decoded=[]
+   await parallel27(parts.length,async i=>{decoded[i]=await fileJob('decrypt',parts[i],m.file,i)})
+   blob=new Blob(decoded,{type:m.mime})
+  }else{
+   const old=await open('msg'+m.id,await get('msg'+m.id))
+   blob=new Blob([await fileJob('decode',old.value)],{type:m.mime})
+  }
+  if(!item.near||!v.isConnected)return
+  m.url=URL.createObjectURL(blob);v.preload='auto';v.src=m.url
+  previewRound(v)
+ }catch{if(v.isConnected)warn('Не удалось прочитать кружок')}
+ finally{item.loading=false}
+}
+const nearRounds=new IntersectionObserver(items=>{
+ for(const {target:v,isIntersecting} of items){
+  const item=roundNodes.get(v)
+  if(!item)continue
+  item.near=isIntersecting
+  clearTimeout(item.timer)
+  if(isIntersecting)warmRound(v)
+  else item.timer=setTimeout(()=>{
+   if(item.near||watching===v||!item.m.url)return
+   v.pause();v.removeAttribute('src');v.load()
+   URL.revokeObjectURL(item.m.url);delete item.m.url
+  },1800)
+ }
+},{root:$('stream'),rootMargin:'500px 0px'})
+let liveFeed,feedTime=0,nextFeed=0,wakeAgain=false
+async function connectFeed(){
+ if(liveFeed||!token||document.hidden||Date.now()<nextFeed)return
+ const controller=liveFeed=new AbortController()
+ const timer=setTimeout(()=>controller.abort(),30000)
+ let count=0
+ try{
+  const response=await fetch(API+'/events',{method:'POST',credentials:'omit',redirect:'error',headers:{'Content-Type':'application/json','X-Duo':token},body:'{}',signal:controller.signal})
+  if(!response.ok||!response.body)throw Error()
+  const reader=response.body.getReader()
+  while(active&&!document.hidden){
+   const {done,value}=await reader.read()
+   if(done)break
+   count++;feedTime=Date.now()
+   if(value.includes(49)){if(busy)wakeAgain=true;else sync()}
+  }
+ }catch{}finally{
+  controller.abort();clearTimeout(timer);liveFeed=null;feedTime=0
+  nextFeed=Date.now()+(count<2?60000:300)
+  if(active&&!document.hidden)setTimeout(connectFeed,count<2?61000:350)
+ }
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)liveFeed?.abort();else if(active)sync()})
+
+function show(m,prepend=false){
  if(m.expiry&&m.expiry<=Date.now()){del('msg'+m.id);return}
- const s=$('stream'),stick=s.scrollHeight-s.scrollTop-s.clientHeight<110||m.mine
+ const s=$('stream'),stick=!prepend&&(s.scrollHeight-s.scrollTop-s.clientHeight<110||m.mine)
  messages.set(m.id,m)
  const el=node('div','msg'+(m.mine?' mine':''));el.id=m.id
  if(m.reply){
@@ -729,16 +980,24 @@ function show(m){
  let single
  if(m.kind==='text'){const content=node('span','messageText');linkify(content,m.value);el.append(content)}
  else{
- const mediaBlob=new Blob([raw(m.value)],{type:m.mime});m.url=URL.createObjectURL(mediaBlob)
- if(m.kind==='audio')m.audioBlob=mediaBlob
+ if(m.kind!=='video'){
+  const mediaBlob=new Blob([raw(m.value)],{type:m.mime});m.url=URL.createObjectURL(mediaBlob)
+  if(m.kind==='audio')m.audioBlob=mediaBlob
+ }
  delete m.value
  if(m.kind==='video'){
  el.classList.add('circleMessage')
  const v=node('video','round')
- v.muted=true;v.defaultMuted=true;v.loop=true;v.autoplay=false;v.preload='none';v.playsInline=true;v.controls=false;v.disablePictureInPicture=true;v.src=m.url
+ v.muted=true;v.defaultMuted=true;v.loop=true;v.autoplay=false;v.preload='none';v.playsInline=true;v.controls=false;v.disablePictureInPicture=true
+ roundNodes.set(v,{m});nearRounds.observe(v)
  el.append(v);observer.observe(v)
+ if(m.file){
+  if(m.mine&&m.pending)el.classList.add('transferring')
+  if(!m.mine&&(!prepend||moving.has(m.id))){el.classList.add('transferring');transfer(m)}
+ }
  single=()=>{
   if(!v.isConnected||rec)return
+  if(!v.hasAttribute('src')){warmRound(v);return}
   if(watching===v){shrink(v);return}
   quiet(v)
   watching=v
@@ -786,7 +1045,7 @@ function show(m){
  const arrow=node('span','replyArrow')
  arrow.setAttribute('aria-hidden','true')
  arrow.innerHTML='<svg viewBox="0 0 24 24"><path d="M10 5 3 12l7 7v-4q8-1 11 4-1-10-11-10z"/></svg>'
- el.append(detail,heart,arrow);s.append(el);drawHeart(m.id);gestures(el,m,single)
+ el.append(detail,heart,arrow);if(prepend)s.prepend(el);else s.append(el);drawHeart(m.id);gestures(el,m,single)
  if(m.fog&&!m.mine&&['text','photo'].includes(m.kind))mist(el)
  for(const q of s.querySelectorAll('button.quote:disabled'))if(q.dataset.ref===m.id)quote(q,m.id)
  if(stick)bottom()
@@ -799,6 +1058,18 @@ setInterval(()=>{
  }
 },500)
 async function queue(kind,value='',mime='',fog=false){
+ if(kind==='publish'){
+  const local=messages.get(value)
+  if(!local?.pending)return
+  const {id,time,mime,file,reply}=local
+  const packet={id,time,kind:'video',expiry:0,value:'',mime,file,reply}
+  const body=b64(Session.encrypt(session,enc.encode(JSON.stringify(packet))).serialise())
+  state.out.push({id,body,expiry:0,alert:true})
+  state.session=b64(session.serialise())
+  await setMany([await seal('state',state),await seal('msg'+id,{...packet,mine:true})])
+  delete local.pending
+  return
+ }
  const control=kind==='edit'||kind==='delete'
  const m={kind,value,mime,...(fog?{fog:true}:{}),time:Date.now(),expiry:0,id:slot+':'+crypto.randomUUID()}
  if(control){
@@ -835,6 +1106,7 @@ async function receive(item){
  else{next=Session.deserialise(identity,session.serialise());data=await next.decrypt(store,env)}
  if(next.remote_identity.fingerprint()!==PreKeyBundle.deserialise(raw(peer.bundle)).identity_key.fingerprint())throw Error('Ключ не совпадает')
  const m=JSON.parse(dec.decode(data))
+ if(m.file&&!(m.kind==='video'&&typeof m.file.id==='string'&&/^[a-f0-9-]{36}$/.test(m.file.id)&&Number.isInteger(m.file.count)&&m.file.count>0&&m.file.count<=80&&Number.isInteger(m.file.size)&&m.file.size>0&&m.file.size<=8000000&&typeof m.file.secret==='string'&&m.file.secret.length===44))throw Error('Неверные данные видео')
  if(m.id!==item.id||!['hello','text','audio','video','photo','clip','heart'].includes(m.kind))throw Error('Ошибка проверки конверта')
  session=next;state.pre=null;state.seen.push(item.id);state.seen=state.seen.slice(-512)
  if(m.kind==='heart')updateHeart(m,false)
@@ -866,6 +1138,11 @@ async function sync(verify=false){
   }catch(e){if(!e.offline){reconnect=null;lock()}return}
  }
  const r=await api('poll')
+ if(r.media===27){
+  mediaReady=!!r.peerMedia
+  connectFeed()
+  if(!resumed27){resumed27=true;for(const m of messages.values())if(m.mine&&m.pending&&m.file)transfer(m)}
+ }
  lastPresence={online:r.online,lastSeen:r.lastSeen,left:r.left,typing:r.typing,received:Date.now()}
  if($('presenceCard').open)renderPresence()
  if(state.pin&&r.peer?.bundle!==state.pin)throw Error('Ключ изменился. Обмен остановлен.')
@@ -912,11 +1189,12 @@ async function sync(verify=false){
  }
  if(r.item||state.out.length)setTimeout(()=>sync(),100)
  }catch(e){$('status').textContent='Обмен приостановлен';warn(e)}
- finally{busy=false}
+ finally{busy=false;if(wakeAgain){wakeAgain=false;setTimeout(()=>sync(),40)}}
 }
 $('verify').onclick=()=>sync(true)
 window.addEventListener('online',()=>{retryAt=0;sync()})
-setInterval(()=>sync(),2100)
+let resumed27=false
+setInterval(()=>{if(Date.now()-feedTime>6500||state?.out?.length)sync()},2100)
 async function send(...args){
  while(busy)await new Promise(r=>setTimeout(r,60))
  if(!active||!session)return
@@ -1042,6 +1320,7 @@ async function record(video,press){
  let source,feed,output,recorder,tick,frame,canvas,ctx,closing=false,closed=false,front=true,discard=false,switching=false
  let detach=()=>{},returning=false
  const chunks=[]
+ let stage
  const pause=$('pauseRec'),torch=$('torch'),compose=$('compose'),ring=$('ring').querySelector('circle')
  let progress,pausedAt=0,pausedTime=0,started=0,readyTimer,cancelReady
  const size=540
@@ -1095,6 +1374,7 @@ async function record(video,press){
   flip.disabled=$('finish').disabled=$('cancel').disabled=true
   if(video&&!cancel){paint();output.getVideoTracks()[0]?.requestFrame?.()}
   if(cancel){
+   stage?.cancel()
    recorder.ondataavailable=recorder.onstop=recorder.onerror=null
    try{if(recorder.state!=='inactive')recorder.stop()}finally{cleanup()}
   }else if(recorder.state!=='inactive')recorder.stop()
@@ -1214,20 +1494,33 @@ async function record(video,press){
   }else output=source
   const mp4=video?'video/mp4':'audio/mp4'
   const opts={audioBitsPerSecond:64000}
-  if(video)opts.videoBitsPerSecond=840000
-  if(MediaRecorder.isTypeSupported(mp4))opts.mimeType=mp4
-  recorder=new MediaRecorder(output,opts)
-  recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)}
-  recorder.onerror=()=>{discard=true;cleanup();warn('Запись прервалась. Попробуй ещё раз.')}
+  const avc='video/mp4;codecs=avc1.42E01F,mp4a.40.2'
+  if(video){
+   opts.videoBitsPerSecond=840000
+   opts.videoKeyFrameIntervalDuration=1200
+  }
+  if(video&&MediaRecorder.isTypeSupported(avc))opts.mimeType=avc
+  else if(MediaRecorder.isTypeSupported(mp4))opts.mimeType=mp4
+  try{recorder=new MediaRecorder(output,opts)}
+  catch{
+   delete opts.videoKeyFrameIntervalDuration
+   if(MediaRecorder.isTypeSupported(mp4))opts.mimeType=mp4
+   else delete opts.mimeType
+   recorder=new MediaRecorder(output,opts)
+  }
+  if(video&&mediaReady&&token&&window.Worker)stage=stageRound()
+  recorder.ondataavailable=e=>{if(e.data.size){chunks.push(e.data);stage?.add(e.data)}}
+  recorder.onerror=()=>{stage?.cancel();discard=true;cleanup();warn('Запись прервалась. Попробуй ещё раз.')}
   recorder.onstop=async()=>{
    const publish=closing&&!discard&&!closed
    cleanup()
-   if(!publish)return
+   if(!publish){stage?.cancel();return}
    try{
     const blob=new Blob(chunks)
     if(!blob.size||blob.size>8000000)throw Error('Запись пустая или превышает 8 МБ')
-    await send(video?'video':'audio',b64(await blob.arrayBuffer()),chunks[0].type||recorder.mimeType)
-   }catch(e){warn(e)}
+    if(stage)await stage.finish(blob,chunks[0].type||recorder.mimeType)
+    else await send(video?'video':'audio',b64(await blob.arrayBuffer()),chunks[0].type||recorder.mimeType)
+   }catch(e){stage?.cancel();warn(e)}
   }
   const finish=$('finish')
   let sendPointer=null
@@ -1242,7 +1535,7 @@ async function record(video,press){
    if(e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom)stop(false)
   }
   finish.onclick=e=>{if(e.detail===0)stop(false)}
-  recorder.start()
+  if(stage)recorder.start(1600);else recorder.start()
   started=performance.now()
   if(video)progress=ring.animate([{strokeDashoffset:320.44245},{strokeDashoffset:0}],{duration:60000,fill:'forwards'})
   pause.disabled=flip.disabled=$('finish').disabled=false
