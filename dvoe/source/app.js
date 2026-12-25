@@ -37,7 +37,7 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 19')
+ updateNote('Приложение обновлено · версия 20')
  history.replaceState(null,'',location.pathname)
 }
 async function api(path,data={}){
@@ -244,7 +244,7 @@ async function login(saved){
  const history=[]
  for(const [id,v] of await entries())if(id.startsWith('msg'))history.push(await open(id,v))
  peer={name:state.peerName||'Собеседник'};history.sort((a,b)=>a.time-b.time).forEach(show)
- await loadWallpaper()
+ await loadWallpaper();refreshCards()
  peer=null;$('gate').hidden=true;$('chat').hidden=false;active=true
  if(!token){
   $('who').textContent=displayName(state.peerName)
@@ -264,7 +264,8 @@ async function login(saved){
  }finally{$('enter').disabled=false;$('enter').textContent=original}
 }
 let reconnect,retryAt=0,presenceSeq=0,awaySent=false
-const displayName=name=>name==='aliska'?'Aliska':name||'Собеседник'
+const defaultName=name=>name==='aliska'?'Aliska':name==='nikitosik'?'Nikitosik':name||'Собеседник'
+const displayName=name=>state?.otherCard?.name||defaultName(name)
 let lastPresence
 function renderPresence(){
  const r=lastPresence
@@ -653,6 +654,7 @@ async function queue(kind,value='',mime=''){
  m.target=value;m.on=!state.hearts?.[value]?.me;m.expiry=messages.get(value).expiry
  }else if(target&&kind!=='hello')m.reply=target
  const body=b64(Session.encrypt(session,enc.encode(JSON.stringify(m))).serialise())
+ if(kind==='hello'&&value?.card)state.myCard=value.card
  state.out.push({id:m.id,body,expiry:m.expiry,alert:!control&&!['hello','heart'].includes(kind)})
  if(control)return changeMessage(kind,value,mime,true)
  if(kind==='heart')updateHeart(m,true)
@@ -672,7 +674,13 @@ async function receive(item){
  if(m.id!==item.id||!['hello','text','audio','video','photo','clip','heart'].includes(m.kind))throw Error('Ошибка проверки конверта')
  session=next;state.pre=null;state.seen.push(item.id);state.seen=state.seen.slice(-512)
  if(m.kind==='heart')updateHeart(m,false)
- if(m.kind==='hello'&&m.op)await changeMessage(m.op,m.target,m.value,false)
+ if(m.kind==='hello'&&m.value?.card&&validCard(m.value.card)){
+  state.otherCard=m.value.card
+  await commit();refreshCards()
+  for(const q of $('stream').querySelectorAll('button.quote'))quote(q,q.dataset.ref)
+ }else if(m.kind==='hello'&&m.value?.askCard&&state.myCard){
+  await queue('hello',{card:state.myCard})
+ }else if(m.kind==='hello'&&m.op)await changeMessage(m.op,m.target,m.value,false)
  else await commit(['hello','heart'].includes(m.kind)?null:{...m,mine:false})
  }
  await api('ack',{id:item.id})
@@ -698,7 +706,8 @@ async function sync(verify=false){
  if(state.pin&&r.peer?.bundle!==state.pin)throw Error('Ключ изменился. Обмен остановлен.')
  if(!r.peer){$('status').textContent='Ожидание регистрации';return}
  if(peer&&peer.bundle!==r.peer.bundle)throw Error('Ключ изменился. Закройте чат.')
- peer=r.peer;state.peerName=peer.name;$('who').textContent=displayName(peer.name)
+ if(state.peerName!==r.peer.name){state.peerName=r.peer.name;refreshCards()}
+ peer=r.peer;$('who').textContent=displayName(peer.name)
  if(!state.pin){
  const bundle=PreKeyBundle.deserialise(raw(peer.bundle))
  if(bundle.verify()!=='Valid')throw Error('Недействительная подпись')
@@ -730,6 +739,7 @@ async function sync(verify=false){
   }
   displayChat()
  }
+ if(session&&!state.askedCard){state.askedCard=true;await queue('hello',{askCard:true})}
  if(state.out.length){
  const packet=state.out[0]
  if(!packet.expiry||packet.expiry>Date.now())await api('send',packet)
@@ -1098,4 +1108,160 @@ $('applyWall').onclick=async()=>{
   savedWall=mode;paper.close()
  }catch{$('wallHint').textContent='Не удалось сохранить обои. Проверь свободное место.'}
  finally{$('applyWall').disabled=false}
+}
+
+// Cards travel inside the paired session. The login and device identity stay fixed.
+const portrait=$('portrait'),photoButton=$('portraitPhoto'),editor=$('profileEditor')
+let ownView=false,cardDraft,gesture,hideTimer,ignoreTap=0
+const validCard=c=>typeof c.name==='string'&&/^[\p{L}\p{N}_.-]{1,32}$/u.test(c.name)&&
+ typeof c.photo==='string'&&c.photo.length<=260000&&(!c.photo||/^\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(c.photo)&&c.photo.length%4===0)&&
+ /^#[a-f0-9]{6}$/i.test(c.tint)
+function cardFor(mine){
+ return (mine?state.myCard:state.otherCard)||{name:mine?defaultName(profile.name):displayName(state.peerName),photo:'',tint:'#d2c2fc'}
+}
+function avatar(el,c){
+ const img=el.querySelector('img')
+ el.querySelector('span').textContent=Array.from(c.name)[0].toUpperCase()
+ if(img._photo===c.photo)return
+ if(img.src)URL.revokeObjectURL(img.src)
+ img._photo=c.photo;img.hidden=!c.photo
+ if(c.photo)img.src=URL.createObjectURL(new Blob([raw(c.photo)],{type:'image/jpeg'}))
+ else img.removeAttribute('src')
+}
+function drawCard(c){
+ avatar(photoButton,c);$('cardName').textContent=c.name
+ if(!editor.open)portrait.style.setProperty('--tone',c.tint)
+ editor.style.setProperty('--tint',c.tint)
+}
+function refreshCards(){
+ const other=cardFor(false)
+ $('who').textContent=other.name
+ $('myName').textContent='@'+cardFor(true).name
+ avatar($('peerAvatar'),other)
+ if(!portrait.hidden&&!editor.open)drawCard(cardFor(ownView))
+ if($('presenceCard').open)renderPresence()
+}
+function collapse(on){
+ portrait.classList.toggle('compact',on)
+ photoButton.setAttribute('aria-expanded',String(!on))
+ photoButton.setAttribute('aria-label',on?'Развернуть фото':'Свернуть фото')
+}
+function openCard(mine){
+ if(!active)return
+ clearTimeout(hideTimer);$('sessionMenu').close()
+ ownView=mine;gesture=null;ignoreTap=0
+ $('pEdit').hidden=!mine
+ drawCard(cardFor(mine));collapse(false)
+ portrait.hidden=false;$('chat').inert=true
+ portrait.getBoundingClientRect()
+ portrait.classList.add('visible')
+ $('pBack').focus({preventScroll:true})
+}
+function closeCard(){
+ portrait.classList.remove('visible')
+ hideTimer=setTimeout(()=>{portrait.hidden=true;$('chat').inert=false;ownView=false},340)
+}
+$('peerAvatar').onclick=()=>openCard(false)
+$('myName').onclick=()=>openCard(true)
+$('pBack').onclick=closeCard
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&!portrait.hidden&&!document.querySelector('dialog[open]'))closeCard()
+})
+photoButton.onclick=()=>{if(performance.now()>ignoreTap)collapse(!portrait.classList.contains('compact'))}
+portrait.onpointerdown=e=>{
+ if(!e.isPrimary||e.button!==0)return
+ gesture={x:e.clientX,y:e.clientY,id:e.pointerId,onPhoto:photoButton.contains(e.target)}
+}
+portrait.onpointermove=e=>{
+ const g=gesture
+ if(!g||g.id!==e.pointerId)return
+ const x=e.clientX-g.x,y=e.clientY-g.y
+ if(!g.axis&&Math.hypot(x,y)>8){
+  g.axis=x>Math.abs(y)?'close':g.onPhoto&&-y>Math.abs(x)?'up':'skip'
+  if(g.axis==='skip')return
+  portrait.setPointerCapture(g.id)
+  portrait.classList.add('dragging')
+ }
+ if(g.axis==='close')portrait.style.transform='translateX('+Math.max(0,x)+'px)'
+ if(g.axis==='up'&&!portrait.classList.contains('compact')){
+  const t=Math.max(0,Math.min(1,-y/220))
+  photoButton.style.transform='scale('+(1-.55*t)+')'
+  photoButton.style.borderRadius=(10+40*t)+'%'
+  $('cardName').style.opacity=1-t
+ }
+}
+portrait.onpointercancel=portrait.onpointerup=e=>{
+ const g=gesture
+ if(!g||g.id!==e.pointerId)return
+ gesture=null
+ portrait.classList.remove('dragging')
+ portrait.style.transform=photoButton.style.transform=photoButton.style.borderRadius=$('cardName').style.opacity=''
+ if(!g.axis||e.type==='pointercancel')return
+ ignoreTap=performance.now()+350
+ if(g.axis==='close'&&e.clientX-g.x>60)closeCard()
+ if(g.axis==='up'&&g.y-e.clientY>38)collapse(true)
+}
+for(const el of document.querySelectorAll('.gleam')){
+ function light(e){
+  const r=el.getBoundingClientRect()
+  el.style.setProperty('--gx',e.clientX-r.left+'px');el.style.setProperty('--gy',e.clientY-r.top+'px')
+ }
+ el.onpointerdown=e=>{light(e);el.classList.add('glow')}
+ el.onpointermove=light
+ el.onpointerleave=el.onpointerup=el.onpointercancel=()=>el.classList.remove('glow')
+}
+for(const el of [$('peerAvatar'),photoButton,$('bell'),$('wall')]){
+ el.addEventListener('pointerdown',()=>el.animate([{scale:'1'},{scale:'.9',offset:.35},{scale:'1.045',offset:.74},{scale:'1'}],{duration:185}))
+}
+$('pEdit').onclick=()=>{
+ if(!ownView||!session)return warn('Для изменения профиля нужен подтверждённый чат')
+ cardDraft={...cardFor(true)}
+ $('handle').value='@'+cardDraft.name
+ $('pickAvatar').textContent=cardDraft.photo?'Изменить фото':'Добавить фото'
+ $('handleHint').textContent='Логин для входа останется прежним'
+ editor.showModal()
+}
+$('discard').onclick=()=>editor.close()
+editor.onclose=()=>{cardDraft=null;drawCard(cardFor(ownView))}
+const filePicker=$('avatarFile')
+$('pickAvatar').onclick=()=>{if(ownView&&editor.open)filePicker.click()}
+filePicker.onclick=()=>{choosing=true}
+filePicker.oncancel=()=>{choosing=false}
+filePicker.onchange=async()=>{
+ choosing=false
+ const file=filePicker.files[0],draft=cardDraft
+ filePicker.value=''
+ if(!file||!ownView||!draft)return
+ const url=URL.createObjectURL(file)
+ $('saveCard').disabled=$('pickAvatar').disabled=true
+ try{
+  const img=new Image();img.src=url;await img.decode()
+  const size=Math.min(img.naturalWidth,img.naturalHeight)
+  const canvas=document.createElement('canvas')
+  canvas.width=canvas.height=Math.min(512,size)
+  const ctx=canvas.getContext('2d')
+  ctx.drawImage(img,(img.naturalWidth-size)/2,(img.naturalHeight-size)/2,size,size,0,0,canvas.width,canvas.height)
+  let photo=canvas.toDataURL('image/jpeg',.84).split(',')[1]
+  if(photo.length>260000)photo=canvas.toDataURL('image/jpeg',.6).split(',')[1]
+  const pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data
+  const rgb=[0,0,0]
+  for(let i=0;i<pixels.length;i+=4)for(let j=0;j<3;j++)rgb[j]+=pixels[i+j]
+  const tint='#'+rgb.map(v=>Math.floor(128+v*2/pixels.length).toString(16)).join('')
+  if(cardDraft!==draft)return
+  Object.assign(draft,{photo,tint});drawCard(draft)
+  $('pickAvatar').textContent='Изменить фото'
+ }catch{$('handleHint').textContent='Не удалось открыть фото. Выбери другое.'}
+ finally{URL.revokeObjectURL(url);$('saveCard').disabled=$('pickAvatar').disabled=false}
+}
+$('profileForm').onsubmit=async e=>{
+ e.preventDefault()
+ if(!ownView||!editor.open||!cardDraft||$('saveCard').disabled)return
+ const card={...cardDraft,name:$('handle').value.trim().replace(/^@/,'')}
+ if(!validCard(card)){$('handleHint').textContent='Имя до 32 символов. Буквы, цифры, точка, дефис или _';return}
+ $('saveCard').disabled=$('discard').disabled=$('pickAvatar').disabled=true
+ try{
+  await send('hello',{card})
+  refreshCards();editor.close()
+ }catch(err){$('handleHint').textContent=err.message}
+ finally{$('saveCard').disabled=$('discard').disabled=$('pickAvatar').disabled=false}
 }
