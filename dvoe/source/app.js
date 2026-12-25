@@ -37,7 +37,7 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 21')
+ updateNote('Приложение обновлено · версия 22')
  history.replaceState(null,'',location.pathname)
 }
 async function api(path,data={}){
@@ -472,6 +472,11 @@ function closeMenu(){
 actions.oncancel=e=>{e.preventDefault();closeMenu()}
 actions.onclick=e=>{if(e.target===actions)closeMenu()}
 $('closeActions').onclick=closeMenu
+$('replyMessage').onclick=()=>{
+ const id=actions.dataset.id
+ // Keep focus within the original tap so iOS can open the keyboard.
+ actions.close();replyTo(id)
+}
 $('pinMessage').onclick=()=>{pinTo(actions.dataset.id);closeMenu()}
 $('deleteMessage').onclick=()=>{
  const m=messages.get(actions.dataset.id)
@@ -876,19 +881,37 @@ async function record(video){
  const preview=$('preview'),flip=$('flip'),panel=$('record')
  let source,feed,output,recorder,tick,frame,canvas,ctx,closing=false,closed=false,front=true,discard=false,switching=false
  const chunks=[]
- const constraints=mode=>({facingMode:mode,width:{ideal:640},height:{ideal:480},frameRate:{ideal:24,max:30}})
+ const pause=$('pauseRec'),torch=$('torch'),compose=$('compose'),ring=$('ring').querySelector('circle')
+ let progress,pausedAt=0,pausedTime=0,started=0,readyTimer,cancelReady
+ const size=540
+ const constraints=mode=>({facingMode:mode,width:{ideal:960,max:1280},height:{ideal:720,max:1280},frameRate:{ideal:30,max:30}})
  function paint(){
   const w=preview.videoWidth,h=preview.videoHeight,d=Math.min(w,h)
-  if(preview.readyState<2||!d)return
-  ctx.setTransform(front?-1:1,0,0,1,front?480:0,0)
-  ctx.drawImage(preview,(w-d)/2,(h-d)/2,d,d,0,0,480,480)
+  if(preview.readyState<2||!d||pausedAt)return
+  ctx.setTransform(front?-1:1,0,0,1,front?size:0,0)
+  ctx.drawImage(preview,(w-d)/2,(h-d)/2,d,d,0,0,size,size)
+ }
+ function cancelFrames(){
+  if(frame!=null){
+   if(preview.cancelVideoFrameCallback)preview.cancelVideoFrameCallback(frame)
+   else cancelAnimationFrame(frame)
+  }
+  frame=null
+  cancelReady?.()
+ }
+ // The preview always displays the device track. Only the outgoing square
+ // needs a canvas so changing cameras never replaces the recorder track.
+ function pump(){
+  if(closing)return
+  paint()
+  frame=preview.requestVideoFrameCallback?preview.requestVideoFrameCallback(pump):requestAnimationFrame(pump)
  }
  function cleanup(){
   if(closed)return
-  closed=true;closing=true;clearInterval(tick);clearInterval(frame)
+  closed=true;closing=true;clearInterval(tick);cancelFrames();progress?.cancel()
   release(feed);release(output);release(source);preview.srcObject=null
-  panel.hidden=true;$('bar').hidden=false;$('compose').animate([{opacity:.3},{opacity:1}],{duration:170});rec=false;beat()
-  for(const v of document.querySelectorAll('.round'))if(v.getBoundingClientRect().bottom>0&&v.getBoundingClientRect().top<innerHeight)v.play().catch(()=>{})
+  panel.hidden=true;compose.inert=false;$('bar').classList.remove('capturing')
+  rec=false;beat();resumeRounds()
  }
  function stop(cancel){
   if(closing)return
@@ -903,17 +926,50 @@ async function record(video){
   const side=feed.getVideoTracks()[0].getSettings().facingMode
   front=side?side!=='environment':wantFront
   preview.classList.toggle('rear',!front)
+  const track=feed.getVideoTracks()[0]
+  const caps=track.getCapabilities?.()||{}
+  const auto={}
+  for(const key of ['focusMode','exposureMode','whiteBalanceMode']){
+   if(caps[key]?.includes('continuous')&&track.getSettings()[key]!=='continuous')auto[key]='continuous'
+  }
+  if(Object.keys(auto).length)track.applyConstraints({...track.getConstraints(),advanced:[auto]}).catch(()=>{})
+  torch.hidden=!caps.torch
+  torch.setAttribute('aria-pressed','false')
+  torch.onclick=async()=>{
+   const on=torch.getAttribute('aria-pressed')!=='true'
+   try{await track.applyConstraints({...track.getConstraints(),advanced:[{torch:on}]})
+    if(feed===stream)torch.setAttribute('aria-pressed',String(!!track.getSettings().torch))
+   }catch{warn('Не удалось переключить фонарик')}
+  }
+  preview.classList.remove('ready')
   preview.srcObject=feed
   await preview.play()
   if(closing)return
-  paint()
+  // Skip startup frames without delaying permission or camera acquisition.
+  await new Promise((resolve,reject)=>{
+   let count=0
+   function done(ok){
+    clearTimeout(readyTimer);cancelReady=null
+    if(ok)resolve();else reject(Error('Нет изображения'))
+   }
+   cancelReady=()=>done(true)
+   function next(){
+    if(preview.readyState>=2&&preview.videoWidth&&++count>=2){done(true);return}
+    frame=preview.requestVideoFrameCallback?preview.requestVideoFrameCallback(next):requestAnimationFrame(next)
+   }
+   readyTimer=setTimeout(()=>{cancelReady=null;cancelFrames();done(preview.readyState>=2&&preview.videoWidth)},850)
+   next()
+  })
+  if(closing)return
+  preview.classList.add('ready')
+  pump()
   flip.setAttribute('aria-label',front?'Переключить на основную камеру':'Переключить на селфи')
  }
  async function change(){
   if(switching||closing)return
   const previous=front
   switching=true;flip.disabled=true
-  release(feed)
+  cancelFrames();release(feed);torch.hidden=true
   async function connect(which,strict=true){
    const facing=which?'user':'environment'
    const incoming=await navigator.mediaDevices.getUserMedia({video:constraints(strict?{exact:facing}:{ideal:facing}),audio:false})
@@ -929,30 +985,40 @@ async function record(video){
   }finally{switching=false;if(!closing)flip.disabled=false}
  }
  try{
-  rec=true;beat();quiet()
-  for(const v of document.querySelectorAll('.round'))v.pause()
+  rec=true
+  const acquiring=navigator.mediaDevices.getUserMedia({audio:true,video:video?constraints('user'):false})
   $('line').blur()
-  source=await navigator.mediaDevices.getUserMedia({audio:true,video:video?constraints('user'):false})
-  if(!active||document.hidden){cleanup();return}
-  panel.style.setProperty('--row',$('compose').offsetHeight+'px');$('options').hidden=true;$('bar').hidden=true;panel.hidden=false;panel.classList.toggle('cameraMode',video)
-  preview.hidden=flip.hidden=!video
-  $('seconds').textContent='Подключение…'
-  flip.disabled=$('finish').disabled=true;$('cancel').disabled=false
+  $('options').hidden=true
+  panel.style.setProperty('--inputHeight',compose.offsetHeight+'px')
+  panel.classList.toggle('cameraMode',video)
+  panel.classList.remove('paused')
+  $('lens').hidden=$('tools22').hidden=!video
+  torch.hidden=true;preview.classList.remove('ready')
+  pause.setAttribute('aria-label','Приостановить')
+  $('seconds').textContent='0:00,00'
+  pause.disabled=flip.disabled=$('finish').disabled=true;$('cancel').disabled=false
   $('cancel').onclick=()=>recorder?stop(true):cleanup()
+  compose.inert=true
+  panel.hidden=false;$('bar').classList.add('capturing')
+  beat();quiet()
+  for(const v of document.querySelectorAll('.round'))v.pause()
+  source=await acquiring
+  if(closed){release(source);return}
+  if(!active||document.hidden){cleanup();return}
   if(video){
-   canvas=document.createElement('canvas');canvas.width=canvas.height=480
+   canvas=document.createElement('canvas');canvas.width=canvas.height=size
    ctx=canvas.getContext('2d',{alpha:false})
    await useCamera(new MediaStream(source.getVideoTracks()),true)
    if(closed)return
    // The recorder keeps one video track and one microphone track across camera changes.
-   output=canvas.captureStream(24)
+   output=canvas.captureStream(30)
    output.addTrack(source.getAudioTracks()[0])
-   frame=setInterval(paint,1000/24)
+   paint()
    flip.onclick=change
   }else output=source
   const mp4=video?'video/mp4':'audio/mp4'
   const opts={audioBitsPerSecond:64000}
-  if(video)opts.videoBitsPerSecond=650000
+  if(video)opts.videoBitsPerSecond=840000
   if(MediaRecorder.isTypeSupported(mp4))opts.mimeType=mp4
   recorder=new MediaRecorder(output,opts)
   recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)}
@@ -969,20 +1035,38 @@ async function record(video){
   }
   $('finish').onclick=()=>stop(false)
   recorder.start()
-  const start=performance.now()
-  $('seconds').textContent='0:00 / 1:00'
-  const ring=$('ring').querySelector('circle')
-  ring.getAnimations().forEach(a=>a.cancel())
-  if(video)ring.animate([{strokeDashoffset:320.44245},{strokeDashoffset:0}],{duration:60000,fill:'forwards'})
-  flip.disabled=$('finish').disabled=false
+  started=performance.now()
+  if(video)progress=ring.animate([{strokeDashoffset:320.44245},{strokeDashoffset:0}],{duration:60000,fill:'forwards'})
+  pause.disabled=flip.disabled=$('finish').disabled=false
+  pause.onclick=()=>{
+   if(closing||switching)return
+   if(recorder.state==='recording'){
+    recorder.pause();pausedAt=performance.now();progress?.pause()
+   }else if(recorder.state==='paused'){
+    recorder.resume();pausedTime+=performance.now()-pausedAt;pausedAt=0;progress?.play()
+   }
+   panel.classList.toggle('paused',!!pausedAt)
+   pause.setAttribute('aria-label',pausedAt?'Продолжить':'Приостановить')
+  }
   tick=setInterval(()=>{
-   const s=Math.floor((performance.now()-start)/1000)
-   $('seconds').textContent=s>=60?'1:00 / 1:00':'0:'+String(s).padStart(2,'0')+' / 1:00'
-   if(s>=60)stop(false)
-  },250)
- }catch(e){cleanup();warn('Не удалось начать запись. Проверь разрешения камеры и микрофона.')}
+   if(pausedAt||closing)return
+   const elapsed=performance.now()-started-pausedTime
+   if(elapsed>=60000){$('seconds').textContent='1:00,00';stop(false);return}
+   const two=n=>String(Math.floor(n)%100).padStart(2,'0')
+   $('seconds').textContent='0:'+two(elapsed/1000)+','+two(elapsed/10)
+  },50)
+ }catch(e){if(!closed){cleanup();warn('Не удалось начать запись. Проверь разрешения камеры и микрофона.')}}
 }
-$('mic').onclick=()=>record(false);$('camera').onclick=()=>record(true)
+for(const button of [$('mic'),$('camera')]){
+ button.onpointerdown=e=>{
+  if(!e.isPrimary||e.button!==0||rec)return
+  e.preventDefault()
+  button.setPointerCapture(e.pointerId)
+  button.animate([{scale:1},{scale:.92,offset:.35,backgroundColor:'#ffffff4a'},{scale:1.04,offset:.78},{scale:1}],{duration:190})
+  record(button.id==='camera')
+ }
+ button.onclick=e=>{if(e.detail===0&&!rec)record(button.id==='camera')}
+}
 
 // iOS may pan the visual viewport without resizing the document.
 function revealField(){
