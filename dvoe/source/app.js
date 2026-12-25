@@ -37,7 +37,7 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 20')
+ updateNote('Приложение обновлено · версия 21')
  history.replaceState(null,'',location.pathname)
 }
 async function api(path,data={}){
@@ -244,7 +244,7 @@ async function login(saved){
  const history=[]
  for(const [id,v] of await entries())if(id.startsWith('msg'))history.push(await open(id,v))
  peer={name:state.peerName||'Собеседник'};history.sort((a,b)=>a.time-b.time).forEach(show)
- await loadWallpaper();refreshCards()
+ await loadWallpaper();refreshCards();paintPin()
  peer=null;$('gate').hidden=true;$('chat').hidden=false;active=true
  if(!token){
   $('who').textContent=displayName(state.peerName)
@@ -362,7 +362,7 @@ function replyTo(id){
  if(id&&!token)return warn('Нет связи с сервером')
  target=messages.has(id)?id:null
  $('answer').hidden=!target
- if(target){quote($('draft'),id);$('line').focus({preventScroll:true})}
+ if(target){$('answer').animate([{opacity:0,translate:'0 9px'},{opacity:1,translate:'0 -2px',offset:.72},{translate:'0 0'}],{duration:245});quote($('draft'),id);$('line').focus({preventScroll:true})}
  else $('draft').replaceChildren()
 }
 $('cancelReply').onclick=()=>replyTo(null)
@@ -430,56 +430,64 @@ function inspect(m){
 $('dismiss').onclick=()=>$('viewer').close()
 $('viewer').onclose=()=>$('viewerBody').replaceChildren()
 const actions=$('actions')
+function paintPin(){
+ const m=messages.get(state.fixed?.ref)
+ $('pinned').hidden=!m
+ $('pinJump').textContent=m?excerpt(m):''
+}
+function pinTo(ref){
+ send('hello',{fixed:{ref,n:(state.fixed?.n||0)+1,by:slot}}).catch(warn)
+}
+function acceptPin(x,by){
+ if(x?.by!==by||!Number.isSafeInteger(x.n)||x.n<1||x.n>1e12||typeof x.ref!=='string'||x.ref.length>80)return
+ const prev=state.fixed
+ if(!prev||x.n>prev.n||(x.n===prev.n&&by>prev.by)){
+  state.fixed={ref:x.ref,n:x.n,by};paintPin()
+ }
+}
+$('pinJump').onclick=()=>jump(state.fixed.ref)
+$('unpin').onclick=()=>pinTo('')
 function openActions(id){
- const m=messages.get(id)
- if(!m||actions.open)return
+ if(!messages.has(id)||actions.open)return
  actions.dataset.id=id
- $('actionTitle').textContent='Сообщение'
  $('messageOptions').hidden=false
- $('editPanel').hidden=$('deletePanel').hidden=true
- $('editMessage').hidden=!m.mine||m.kind!=='text'
- $('deleteMessage').textContent=m.mine?'Удалить у обоих':'Удалить у себя'
+ $('deletePanel').hidden=true
+ actions.classList.remove('closing')
  actions.showModal()
+ positionMenu()
 }
-actions.onclose=()=>{$('editValue').value='';delete actions.dataset.id}
-actions.onclick=e=>{if(e.target===actions)actions.close()}
-$('closeActions').onclick=()=>actions.close()
-$('replyMessage').onclick=()=>{
- const id=actions.dataset.id
- actions.close();replyTo(id)
+function positionMenu(){
+ const r=$(actions.dataset.id)?.getBoundingClientRect()
+ if(!r)return
+ const v=visualViewport,top=(v?.offsetTop||0)+12,bottom=top+(v?.height||innerHeight)-24
+ const h=actions.offsetHeight,w=actions.offsetWidth
+ actions.style.left=Math.max(12,Math.min(innerWidth-w-12,messages.get(actions.dataset.id).mine?r.right-w:r.left))+'px'
+ actions.style.top=Math.max(top,Math.min(bottom-h,r.bottom+h+10<bottom?r.bottom+8:r.top-h-8))+'px'
 }
-$('editMessage').onclick=()=>{
- const m=messages.get(actions.dataset.id)
- if(!m?.mine||m.kind!=='text')return
- $('actionTitle').textContent='Редактирование'
- $('messageOptions').hidden=true
- $('editPanel').hidden=false
- $('editValue').value=m.value
- $('editValue').focus()
- $('saveEdit').disabled=false
+function closeMenu(){
+ if(actions.classList.contains('closing'))return
+ actions.classList.add('closing')
+ setTimeout(()=>{if(actions.classList.contains('closing'))actions.close()},155)
 }
-$('editValue').oninput=()=>{$('saveEdit').disabled=!$('editValue').value.trim()}
+actions.oncancel=e=>{e.preventDefault();closeMenu()}
+actions.onclick=e=>{if(e.target===actions)closeMenu()}
+$('closeActions').onclick=closeMenu
+$('pinMessage').onclick=()=>{pinTo(actions.dataset.id);closeMenu()}
 $('deleteMessage').onclick=()=>{
  const m=messages.get(actions.dataset.id)
  if(!m)return
- $('actionTitle').textContent='Удалить сообщение?'
  $('messageOptions').hidden=true
  $('deletePanel').hidden=false
- $('deleteHint').textContent=m.mine?'Сообщение исчезнет у собеседника после синхронизации в обновлённом both.':'У собеседника сообщение останется.'
  $('confirmDelete').textContent=m.mine?'Удалить у обоих':'Удалить у себя'
+ positionMenu()
 }
 $('confirmDelete').onclick=()=>{
  const id=actions.dataset.id
- actions.close()
- send('delete',id).catch(warn)
-}
-$('saveEdit').onclick=()=>{
- const id=actions.dataset.id,value=$('editValue').value.trim()
- if(!value)return
- actions.close()
- if(value!==messages.get(id)?.value)send('edit',id,value).catch(warn)
+ closeMenu()
+ setTimeout(()=>send('delete',id).catch(warn),160)
 }
 function updateQuotes(id){
+ if(state.fixed?.ref===id)paintPin()
  for(const q of $('stream').querySelectorAll('button.quote'))if(q.dataset.ref===id)quote(q,id)
  if(target===id){
   if(messages.has(id))quote($('draft'),id)
@@ -490,9 +498,9 @@ function removeMessage(id){
  const m=messages.get(id)
  if(!m)return
  if($('viewer').dataset.id===id)$('viewer').close()
- if(actions.dataset.id===id)actions.close()
+ if(actions.dataset.id===id)closeMenu()
  const el=$(id),v=el.querySelector('audio,video')
- if(v){v.pause();observer.unobserve(v)}
+ waveReader.unobserve(el);if(v){v.pause();observer.unobserve(v)}
  if(m.url)URL.revokeObjectURL(m.url)
  messages.delete(id);el.remove()
  if(state.hearts)delete state.hearts[id]
@@ -535,7 +543,12 @@ async function changeMessage(op,id,value,mine){
  updateQuotes(id)
 }
 function gestures(el,m,single){
- let down,timer,last=0,delay,handled=false,suppressZoom=false
+ let down,timer,last=0,delay,handled=false,suppressZoom=false,drag=false
+ function reset(){
+  if(!drag)return
+  drag=false;el.classList.remove('pulling');el.style.translate=''
+ }
+
  // A reaction is handled on pointerup. Cancel the matching native double tap
  // without preventing scrolling, pinch gestures or clicks on links and quotes.
  el.addEventListener('touchend',e=>{
@@ -546,7 +559,7 @@ function gestures(el,m,single){
  el.oncontextmenu=e=>{if(!e.target.closest('a,button')){e.preventDefault();clearTimeout(timer);handled=true;openActions(m.id)}}
  el.onpointerdown=e=>{
  suppressZoom=false
- if(!e.isPrimary){clearTimeout(timer);down=null;last=0;return}
+ if(!e.isPrimary){reset();clearTimeout(timer);down=null;last=0;return}
  if(e.target.closest('a,button'))return
  if(el.hasPointerCapture&&!el.hasPointerCapture(e.pointerId)&&e.pointerType==='mouse')el.setPointerCapture(e.pointerId)
  handled=false;down=[e.clientX,e.clientY]
@@ -555,22 +568,52 @@ function gestures(el,m,single){
  el.onpointermove=e=>{
  if(!down)return
  const dx=e.clientX-down[0],dy=e.clientY-down[1]
- if(Math.hypot(dx,dy)>9)clearTimeout(timer)
- if(Math.abs(dy)>22)down=null
+ if(handled)return
+ if(Math.hypot(dx,dy)>9){clearTimeout(timer);clearTimeout(delay);last=0}
+ if(!drag&&Math.abs(dy)>12&&Math.abs(dy)>Math.abs(dx)){down=null;return}
+ if(!drag&&dx>9&&dx>Math.abs(dy)*1.3){drag=true;el.classList.add('pulling')}
+ if(drag){
+  el.style.translate=Math.max(0,Math.min(84,dx>55?55+(dx-55)*.22:dx))+'px'
+  el.style.setProperty('--reveal',Math.min(1,Math.max(0,dx/48)))
  }
- el.onpointercancel=()=>{clearTimeout(timer);down=null;last=0;suppressZoom=false}
+ }
+ el.onpointercancel=()=>{reset();clearTimeout(timer);down=null;last=0;suppressZoom=false}
  el.onpointerup=e=>{
  clearTimeout(timer)
+ const pulled=drag;reset()
  if(!down||handled)return
  const dx=e.clientX-down[0],dy=e.clientY-down[1];down=null
- if(dx<-44&&Math.abs(dy)<22){replyTo(m.id);return}
- if(Math.hypot(dx,dy)>12)return
+ if(pulled&&dx>=48){replyTo(m.id);return}
+ if(pulled||Math.hypot(dx,dy)>12)return
  const now=Date.now()
  if(now-last<330){suppressZoom=e.pointerType==='touch';clearTimeout(delay);last=0;like(m.id);return}
  last=now
  if(single)delay=setTimeout(single,335)
  }
 }
+let decodeChain=Promise.resolve()
+const waveReader=new IntersectionObserver(entries=>{
+ for(const entry of entries)if(entry.isIntersecting){
+  const el=entry.target
+  waveReader.unobserve(el)
+  decodeChain=decodeChain.then(async()=>{
+   if(!el.isConnected)return
+   const bars=el.querySelectorAll('.wave i')
+   const m=messages.get(el.id)
+   const context=new OfflineAudioContext(1,1,16000)
+   const bytes=await m.audioBlob.arrayBuffer();delete m.audioBlob
+   const decoded=await context.decodeAudioData(bytes)
+   const samples=decoded.getChannelData(0),step=samples.length/bars.length
+   const peaks=Array.from(bars,(_,i)=>{
+    let sum=0
+    for(let j=Math.floor(i*step);j<Math.floor((i+1)*step);j++)sum+=samples[j]**2
+    return Math.sqrt(sum/step)
+   })
+   const max=Math.max(.0001,...peaks)
+   bars.forEach((b,i)=>b.style.height=(3+22*Math.sqrt(peaks[i]/max))+'px')
+  }).catch(()=>{})
+ }
+},{root:$('stream'),rootMargin:'100px'})
 function show(m){
  if(m.expiry&&m.expiry<=Date.now()){del('msg'+m.id);return}
  const s=$('stream'),stick=s.scrollHeight-s.scrollTop-s.clientHeight<110||m.mine
@@ -582,7 +625,8 @@ function show(m){
  let single
  if(m.kind==='text'){const content=node('span','messageText');linkify(content,m.value);el.append(content)}
  else{
- m.url=URL.createObjectURL(new Blob([raw(m.value)],{type:m.mime}))
+ const mediaBlob=new Blob([raw(m.value)],{type:m.mime});m.url=URL.createObjectURL(mediaBlob)
+ if(m.kind==='audio')m.audioBlob=mediaBlob
  delete m.value
  if(m.kind==='video'){
  el.classList.add('circleMessage')
@@ -604,13 +648,20 @@ function show(m){
  v.onended=()=>{shrink(v);v.play().catch(()=>{})}
  }else if(m.kind==='audio'){
  const a=node('audio');a.src=m.url;a.preload='metadata'
- const voice=node('div','voice'),icon=node('span','','▶'),time=node('span','','0:00'),meter=node('progress')
- voice.append(icon,meter,time);el.append(a,voice)
+ el.classList.add('voiceMessage')
+ const voice=node('div','voice'),icon=node('span','playMark'),wave=node('div','wave')
+ voice.append(icon,wave);el.append(a,voice)
+ voice.setAttribute('role','button');voice.tabIndex=0
+ const bars=Array.from({length:54},()=>node('i'))
+ wave.append(...bars)
  function refresh(){
- const t=Math.floor(a.currentTime||0)
- time.textContent=Math.floor(t/60)+':'+String(t%60).padStart(2,'0')
- meter.value=a.currentTime/(a.duration||1);icon.textContent=a.paused?'▶':'Ⅱ'
+  const progress=a.currentTime/(a.duration||1)
+  icon.classList.toggle('playing',!a.paused)
+  voice.setAttribute('aria-label',a.paused?'Воспроизвести':'Пауза')
+  bars.forEach((b,i)=>b.classList.toggle('heard',i<progress*bars.length))
  }
+ waveReader.observe(el)
+ voice.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();single()}}
  a.ontimeupdate=a.onpause=a.onplay=refresh;refresh()
  single=()=>{quiet(a);if(a.paused)a.play().catch(()=>warn('Не удалось воспроизвести запись'));else a.pause()}
  }else{
@@ -624,7 +675,10 @@ function show(m){
  }
  const detail=node('small','',messageStamp(m))
  const heart=node('button','heart');heart.onclick=()=>like(m.id)
- el.append(detail,heart);s.append(el);drawHeart(m.id);gestures(el,m,single)
+ const arrow=node('span','replyArrow')
+ arrow.setAttribute('aria-hidden','true')
+ arrow.innerHTML='<svg viewBox="0 0 24 24"><path d="M10 5 3 12l7 7v-4q8-1 11 4-1-10-11-10z"/></svg>'
+ el.append(detail,heart,arrow);s.append(el);drawHeart(m.id);gestures(el,m,single)
  for(const q of s.querySelectorAll('button.quote:disabled'))if(q.dataset.ref===m.id)quote(q,m.id)
  if(stick)bottom()
 }
@@ -654,6 +708,7 @@ async function queue(kind,value='',mime=''){
  m.target=value;m.on=!state.hearts?.[value]?.me;m.expiry=messages.get(value).expiry
  }else if(target&&kind!=='hello')m.reply=target
  const body=b64(Session.encrypt(session,enc.encode(JSON.stringify(m))).serialise())
+ if(kind==='hello'&&value?.fixed)acceptPin(value.fixed,slot)
  if(kind==='hello'&&value?.card)state.myCard=value.card
  state.out.push({id:m.id,body,expiry:m.expiry,alert:!control&&!['hello','heart'].includes(kind)})
  if(control)return changeMessage(kind,value,mime,true)
@@ -674,6 +729,7 @@ async function receive(item){
  if(m.id!==item.id||!['hello','text','audio','video','photo','clip','heart'].includes(m.kind))throw Error('Ошибка проверки конверта')
  session=next;state.pre=null;state.seen.push(item.id);state.seen=state.seen.slice(-512)
  if(m.kind==='heart')updateHeart(m,false)
+ if(m.kind==='hello'&&m.value?.fixed)acceptPin(m.value.fixed,3-slot)
  if(m.kind==='hello'&&m.value?.card&&validCard(m.value.card)){
   state.otherCard=m.value.card
   await commit();refreshCards()
@@ -831,7 +887,7 @@ async function record(video){
   if(closed)return
   closed=true;closing=true;clearInterval(tick);clearInterval(frame)
   release(feed);release(output);release(source);preview.srcObject=null
-  panel.hidden=true;$('bar').hidden=false;rec=false;beat()
+  panel.hidden=true;$('bar').hidden=false;$('compose').animate([{opacity:.3},{opacity:1}],{duration:170});rec=false;beat()
   for(const v of document.querySelectorAll('.round'))if(v.getBoundingClientRect().bottom>0&&v.getBoundingClientRect().top<innerHeight)v.play().catch(()=>{})
  }
  function stop(cancel){
@@ -878,7 +934,7 @@ async function record(video){
   $('line').blur()
   source=await navigator.mediaDevices.getUserMedia({audio:true,video:video?constraints('user'):false})
   if(!active||document.hidden){cleanup();return}
-  $('bar').hidden=true;panel.hidden=false;panel.classList.toggle('cameraMode',video)
+  panel.style.setProperty('--row',$('compose').offsetHeight+'px');$('options').hidden=true;$('bar').hidden=true;panel.hidden=false;panel.classList.toggle('cameraMode',video)
   preview.hidden=flip.hidden=!video
   $('seconds').textContent='Подключение…'
   flip.disabled=$('finish').disabled=true;$('cancel').disabled=false
@@ -914,11 +970,14 @@ async function record(video){
   $('finish').onclick=()=>stop(false)
   recorder.start()
   const start=performance.now()
-  $('seconds').textContent='● 0:00 / 1:00'
+  $('seconds').textContent='0:00 / 1:00'
+  const ring=$('ring').querySelector('circle')
+  ring.getAnimations().forEach(a=>a.cancel())
+  if(video)ring.animate([{strokeDashoffset:320.44245},{strokeDashoffset:0}],{duration:60000,fill:'forwards'})
   flip.disabled=$('finish').disabled=false
   tick=setInterval(()=>{
    const s=Math.floor((performance.now()-start)/1000)
-   $('seconds').textContent='● 0:'+String(s).padStart(2,'0')+' / 1:00'
+   $('seconds').textContent=s>=60?'1:00 / 1:00':'0:'+String(s).padStart(2,'0')+' / 1:00'
    if(s>=60)stop(false)
   },250)
  }catch(e){cleanup();warn('Не удалось начать запись. Проверь разрешения камеры и микрофона.')}
@@ -937,7 +996,19 @@ function revealField(){
  if(Math.abs(dy)>3)window.scrollBy(0,dy)
 }
 let settle
+function fitKeyboard(){
+ const v=window.visualViewport
+ if(!v||v.scale!==1)return
+ const open=active&&innerHeight-v.height>100&&document.activeElement===$('line')
+ $('chat').classList.toggle('keyOpen',open)
+ $('chat').style.height=open?v.height+'px':''
+ $('chat').style.transform=open?'translateY('+v.offsetTop+'px)':''
+}
+window.visualViewport?.addEventListener('scroll',fitKeyboard)
+$('line').addEventListener('focus',fitKeyboard)
+$('line').addEventListener('blur',fitKeyboard)
 function followKeyboard(){
+ fitKeyboard()
  clearTimeout(settle)
  settle=setTimeout(revealField,120)
 }

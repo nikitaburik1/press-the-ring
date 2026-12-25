@@ -251,3 +251,67 @@ main:has(#paper[open]) #portrait{visibility:hidden}
 #portrait #cardName{top:94%;bottom:auto;transform:translateY(-100%);transition:top .38s,transform .38s,opacity .22s}
 #portrait.compact #cardName{transform:translateY(0)}
 #portrait.dragging #cardName{transition:none}
+
+/* Conversation gestures */
+#chat.keyOpen{min-height:0;padding-bottom:0}
+#stream{overflow-x:hidden}
+#stream .msg{transition:translate .34s cubic-bezier(.22,1.48,.45,1)}
+#stream .pulling{transition:none}
+.replyArrow{position:absolute;right:calc(100% + 9px);top:50%;width:32px;height:32px;border-radius:50%;background:#27233177;color:white;display:grid;place-items:center;opacity:0;transform:translateY(-50%) scale(.6);pointer-events:none;transition:opacity .15s,transform .15s}
+.replyArrow svg{width:19px;height:19px;fill:currentColor;stroke-width:1;stroke-linejoin:round}
+.pulling .replyArrow{opacity:var(--reveal);transform:translateY(-50%) scale(1)}
+#stream .msg>.quote,#draft{padding:3px 7px;border-radius:6px;line-height:1.13;font-size:12px;margin:0 0 3px}
+#stream .quote b,#draft b{font-size:11px}
+#stream .quote span,#draft span{margin-top:1px}
+#answer{margin-bottom:3px;padding:2px 6px}
+#answer #draft{margin:0}
+#pinned{display:flex;align-items:center;gap:6px;border-radius:16px;background:#15152540;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);padding-left:12px;margin-top:4px;animation:arrive .2s}
+#pinned svg{width:18px;height:18px}
+#pinned button{color:white;background:none;padding:9px;font-size:14px}
+#pinJump{flex:1;min-width:0;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#pinned #unpin{width:40px;font-size:20px}
+#actions{position:fixed;inset:auto;margin:0;width:min(216px,85vw);padding:4px;border-radius:20px;outline:none;background:#24212ac9;color:white;-webkit-backdrop-filter:blur(23px);backdrop-filter:blur(23px);box-shadow:inset 0 1px 1px #fff3,0 12px 40px #0003}
+#actions[open]{animation:menuIn .2s cubic-bezier(.22,1.32,.42,1)}
+#actions.closing{animation:menuOut .16s ease-in forwards;pointer-events:none}
+#actions::backdrop{background:#10091838;animation:arrive .17s}
+#actions.closing::backdrop{animation:fadeOut .16s forwards}
+#actions button{display:flex;gap:14px;align-items:center;margin:0;padding:13px 15px;background:none;border-radius:16px;color:white;font-size:16px;font-weight:450}
+#actions button:active{background:#ffffff1a}
+#actions button:focus:not(:focus-visible){outline:0}
+#actions svg{width:20px;height:20px;stroke-linejoin:round;stroke-linecap:round}
+#actions #deleteMessage,#actions #confirmDelete{color:#ff9799}
+#deleteHint:empty{display:none}
+@keyframes menuIn{from{opacity:0;transform:translateY(7px) scale(.86)}}
+@keyframes menuOut{to{opacity:0;transform:scale(.9)}}
+@keyframes arrive{from{opacity:0}}
+@keyframes fadeOut{to{opacity:0}}
+/* Voice notes */
+#chat #stream .msg.voiceMessage{padding:0;background:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;line-height:1}
+.voiceMessage .voice{pointer-events:auto;gap:11px;padding:0;height:37px;width:min(61vw,285px);filter:drop-shadow(0 1px 2px #0006)}
+.voiceMessage audio{display:none}
+.voiceMessage small{margin:0;line-height:1}
+.playMark{width:14px;height:16px;background:#fffe;clip-path:polygon(0 0,100% 50%,0 100%)}
+.playMark.playing{clip-path:none;background:linear-gradient(90deg,white 32%,transparent 32% 67%,white 67%)}
+.wave{display:flex;align-items:center;justify-content:space-between;flex:1;height:28px}
+.wave i{display:block;width:2.5px;height:4px;border-radius:2px;background:#ffffffa8;transition:background .12s,height .25s}
+.wave i.heard{background:white}
+.voiceMessage>.quote{width:0;min-width:100%}
+/* Recording */
+#record{animation:arrive .2s;flex:none}
+#chat #record:not(.cameraMode){position:relative;inset:auto;transform:none;width:100%;height:var(--row,58px);flex-wrap:nowrap;justify-content:flex-end;gap:3px;padding:7px;border-radius:31px;box-shadow:none;background:#ffffff08}
+#record:not(.cameraMode) #ring{display:none}
+#chat #record #seconds{font-size:13px;font-weight:500;line-height:18px;font-variant-numeric:tabular-nums;width:auto;color:#fff;white-space:nowrap}
+#record:not(.cameraMode) #seconds{margin-right:auto;margin-left:10px}
+#seconds::before{content:'';display:inline-block;width:7px;height:7px;margin:0 8px 1px 0;border-radius:50%;background:#ff808e;animation:blink 1.15s ease-in-out infinite alternate}
+@keyframes blink{to{opacity:.42;transform:scale(.8)}}
+#chat #record button{height:44px;width:44px;display:grid;place-items:center;padding:0;border-radius:50%;color:white;background:#ffffff14;box-shadow:inset 0 1px 1px #fff3;transition:transform .17s}
+#chat #record button:active{transform:scale(.9)}
+#chat #record button svg{width:21px;height:21px;stroke-linejoin:round;stroke-linecap:round}
+#chat #record #finish{background:#e8e1ff45}
+#chat #record:not(.cameraMode) #cancel{background:none;box-shadow:none}
+#record.cameraMode{--diam:min(61vw,43dvh,288px);background:#12101b4a;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);gap:10px 14px}
+#chat #record.cameraMode #preview,#ring{grid-area:1/1/2/-1;width:var(--diam);height:var(--diam);border-radius:50%}
+#chat #record.cameraMode #preview{box-shadow:0 0 0 2px #ffffff38,0 10px 32px #0002}
+#ring{width:calc(var(--diam) + 5px);height:calc(var(--diam) + 5px);z-index:1;transform:rotate(-90deg);pointer-events:none;overflow:visible}
+#ring circle{fill:none;stroke:#f8edff;stroke-width:.92;stroke-dasharray:320.44245;stroke-dashoffset:320.44245;stroke-linecap:round}
+.cameraMode #seconds{grid-row:2;text-shadow:0 1px 4px #0007}
