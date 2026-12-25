@@ -37,7 +37,7 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 25')
+ updateNote('Приложение обновлено · версия 26')
  history.replaceState(null,'',location.pathname)
 }
 async function api(path,data={}){
@@ -400,26 +400,51 @@ function linkify(el,str){
  el.append(str.slice(i))
 }
 const visibleRounds=new Set()
+let watching=null,playingVoice=null,playEpoch=0
+function previewRound(v){
+ if(v.isConnected&&v.paused&&!rec&&!document.hidden&&!watching&&visibleRounds.has(v))v.play().catch(()=>{})
+}
 function resumeRounds(){
- if(rec||document.hidden||document.querySelector('.watching'))return
- for(const video of visibleRounds)if(video.isConnected)video.play().catch(()=>{})
+ if(rec||document.hidden||watching)return
+ for(const video of visibleRounds)previewRound(video)
 }
 const observer=new IntersectionObserver(items=>{
  for(const x of items){
- const v=x.target
- if(x.isIntersecting&&x.intersectionRatio>.25&&v.isConnected)visibleRounds.add(v);else visibleRounds.delete(v)
- if(visibleRounds.has(v)&&!document.hidden){if(!rec&&(!document.querySelector('.watching')||v.closest('.watching')))v.play().catch(()=>{});else v.pause()}
- else{shrink(v);v.pause()}
+  const v=x.target
+  if(x.isIntersecting&&x.intersectionRatio>.25&&v.isConnected){
+   visibleRounds.add(v)
+   if(v!==watching)previewRound(v)
+  }else{
+   visibleRounds.delete(v)
+   if(v===watching)shrink(v)
+   if(!v.paused)v.pause()
+  }
  }
-},{root:$('stream'),threshold:[0,.25,.5]})
+},{root:$('stream'),threshold:[0,.25]})
+function expandRound(el,v){
+ const before=v.getBoundingClientRect()
+ el.classList.add('watching')
+ const stream=$('stream'),area=stream.getBoundingClientRect(),after=v.getBoundingClientRect()
+ const shift=after.bottom>area.bottom?after.bottom-area.bottom+8:after.top<area.top?after.top-area.top-8:0
+ const top=stream.scrollTop
+ if(shift)stream.scrollTop+=shift
+ if(after.width&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
+  // Lay out the larger bubble once, then animate only the video layer.
+  v.animate([{transformOrigin:'0 0',transform:'translate('+(before.left-after.left)+'px,'+(before.top-after.top+stream.scrollTop-top)+'px) scale('+before.width/after.width+')'},
+   {transformOrigin:'0 0',transform:'none'}],{duration:190,easing:'cubic-bezier(.2,.8,.25,1)'})
+ }
+}
 function shrink(v){
+ if(watching!==v)return
+ watching=null;playEpoch++
  v.muted=true;v.loop=true
- if(v.closest('.watching')){v.closest('.msg').classList.remove('watching');requestAnimationFrame(resumeRounds)}
+ v.getAnimations().forEach(a=>a.cancel())
+ v.closest('.msg')?.classList.remove('watching')
+ requestAnimationFrame(resumeRounds)
 }
 function quiet(except){
- for(const v of document.querySelectorAll('#stream video,#stream audio')){
- if(v!==except){if(v.classList.contains('round'))shrink(v);else v.pause()}
- }
+ if(watching&&watching!==except)shrink(watching)
+ if(playingVoice&&playingVoice!==except){playingVoice.pause();playingVoice=null}
 }
 function inspect(m){
  quiet()
@@ -508,7 +533,7 @@ function removeMessage(id){
  if($('viewer').dataset.id===id)$('viewer').close()
  if(actions.dataset.id===id)closeMenu()
  const el=$(id),v=el.querySelector('audio,video')
- waveReader.unobserve(el);if(v){visibleRounds.delete(v);v.pause();observer.unobserve(v)}
+ waveReader.unobserve(el);if(v){if(v===watching)shrink(v);if(v===playingVoice)playingVoice=null;visibleRounds.delete(v);v.pause();observer.unobserve(v)}
  if(m.url)URL.revokeObjectURL(m.url)
  messages.delete(id);el.unmist?.();el.remove()
  if(state.hearts)delete state.hearts[id]
@@ -594,9 +619,9 @@ function gestures(el,m,single){
  if(pulled&&dx>=48){replyTo(m.id);return}
  if(pulled||Math.hypot(dx,dy)>12)return
  const now=Date.now()
- if(now-last<330){suppressZoom=e.pointerType==='touch';clearTimeout(delay);last=0;like(m.id);return}
+ if(now-last<330){suppressZoom=e.pointerType==='touch';clearTimeout(delay);last=0;if(m.kind==='video'&&watching?.parentElement===el)shrink(watching);like(m.id);return}
  last=now
- if(single)delay=setTimeout(single,335)
+ if(single){if(m.kind==='video')single();else delay=setTimeout(single,335)}
  }
 }
 let decodeChain=Promise.resolve()
@@ -710,21 +735,25 @@ function show(m){
  if(m.kind==='video'){
  el.classList.add('circleMessage')
  const v=node('video','round')
- v.muted=true;v.defaultMuted=true;v.loop=true;v.autoplay=true;v.playsInline=true;v.controls=false;v.disablePictureInPicture=true;v.src=m.url
+ v.muted=true;v.defaultMuted=true;v.loop=true;v.autoplay=false;v.preload='none';v.playsInline=true;v.controls=false;v.disablePictureInPicture=true;v.src=m.url
  el.append(v);observer.observe(v)
  single=()=>{
-  if(!v.isConnected)return
-  if(el.classList.contains('watching')){shrink(v);return}
+  if(!v.isConnected||rec)return
+  if(watching===v){shrink(v);return}
   quiet(v)
-  el.classList.add('watching')
-  for(const other of document.querySelectorAll('.round'))if(other!==v)other.pause()
-  v.currentTime=0;v.loop=false;v.muted=false
-  v.play().catch(()=>{shrink(v);v.play().catch(()=>{})})
-  const center=()=>{if(el.classList.contains('watching'))el.scrollIntoView({block:'center',behavior:'instant'})}
-  requestAnimationFrame(center)
-  setTimeout(center,235)
+  watching=v
+  const epoch=++playEpoch
+  v.loop=false;v.muted=false
+  if(v.currentTime>.075)v.currentTime=0
+  // Invoke play in the original tap, before doing layout or pausing previews.
+  v.play().catch(()=>{
+   if(watching!==v||epoch!==playEpoch)return
+   shrink(v);warn('Не удалось запустить кружок. Нажми ещё раз.')
+  })
+  for(const other of visibleRounds)if(other!==v&&!other.paused)other.pause()
+  expandRound(el,v)
  }
- v.onended=()=>{shrink(v);v.play().catch(()=>{})}
+ v.onended=()=>{if(v===watching)shrink(v)}
  }else if(m.kind==='audio'){
  const a=node('audio');a.src=m.url;a.preload='metadata'
  el.classList.add('voiceMessage')
@@ -742,7 +771,7 @@ function show(m){
  waveReader.observe(el)
  voice.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();single()}}
  a.ontimeupdate=a.onpause=a.onplay=refresh;refresh()
- single=()=>{quiet(a);if(a.paused)a.play().catch(()=>warn('Не удалось воспроизвести запись'));else a.pause()}
+ single=()=>{quiet(a);playingVoice=a;if(a.paused)a.play().catch(()=>warn('Не удалось воспроизвести запись'));else a.pause()}
  }else{
  el.classList.add('mediaMessage')
  const pic=node(m.kind==='photo'?'img':'video','attachment')
@@ -1065,7 +1094,10 @@ async function record(video,press){
   closing=true;discard=cancel;clearInterval(tick);restoreComposer()
   flip.disabled=$('finish').disabled=$('cancel').disabled=true
   if(video&&!cancel){paint();output.getVideoTracks()[0]?.requestFrame?.()}
-  if(recorder.state!=='inactive')recorder.stop()
+  if(cancel){
+   recorder.ondataavailable=recorder.onstop=recorder.onerror=null
+   try{if(recorder.state!=='inactive')recorder.stop()}finally{cleanup()}
+  }else if(recorder.state!=='inactive')recorder.stop()
  }
  async function useCamera(stream,wantFront){
   if(closing){release(stream);return}
@@ -1151,12 +1183,21 @@ async function record(video,press){
   pause.setAttribute('aria-label','Приостановить')
   $('seconds').textContent='0:00,00'
   pause.disabled=flip.disabled=$('finish').disabled=true;$('cancel').disabled=false
-  $('cancel').onclick=()=>recorder?stop(true):cleanup()
+  function abortRecording(){
+   if(closing)return
+   if(recorder)stop(true);else cleanup()
+  }
+  $('cancel').onpointerdown=e=>{
+   if(e.button!==0)return
+   e.preventDefault()
+   abortRecording()
+  }
+  $('cancel').onclick=e=>{if(e.detail===0)abortRecording()}
   compose.inert=true
   panel.hidden=false;$('bar').classList.add('capturing')
   beat()
-  for(const v of visibleRounds){if(!v.muted)shrink(v);v.pause()}
-  for(const a of document.querySelectorAll('#stream audio'))if(!a.paused)a.pause()
+  quiet()
+  for(const v of visibleRounds)if(!v.paused)v.pause()
   source=await acquiring
   if(closed){release(source);return}
   if(!active||document.hidden){cleanup();return}
