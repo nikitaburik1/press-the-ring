@@ -453,3 +453,5 @@ dialog.fadeSheet::backdrop{animation:fadeOut .17s forwards}
 #stream .fogged .quote{padding:3px 7px;line-height:1.13;font-size:max(11px,calc(var(--chatSize,16px)*.75));margin:0 0 3px}
 
 #stream .msg.mine .mist{pointer-events:none;cursor:default}
+/* Visible only until the relay has accepted a locally saved message. */
+#stream .msg.queued > small::before{content:'';display:inline-block;width:.58em;height:.58em;vertical-align:.02em;margin-right:.35em;border:1px dotted currentColor;border-radius:50%}

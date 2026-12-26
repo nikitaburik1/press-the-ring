@@ -2,7 +2,7 @@ const API='https://dvoe-relay-j8m3q.crispember64.chatgpt.site'
 import * as P from '@wireapp/proteus'
 import * as db from 'idb-keyval'
 let storage=db.createStore('both-chat-v4','vault')
-const get=k=>db.get(k,storage),set=(k,v)=>db.set(k,v,storage),setMany=rows=>db.setMany(rows,storage),entries=()=>db.entries(storage),del=k=>db.del(k,storage)
+const get=k=>db.get(k,storage),set=(k,v)=>db.set(k,v,storage),setMany=rows=>db.setMany(rows,storage),del=k=>db.del(k,storage)
 const $=id=>document.getElementById(id),enc=new TextEncoder(),dec=new TextDecoder(),sub=crypto.subtle
 const {IdentityKeyPair,PreKey,PreKeyBundle}=P.keys,{Session}=P.session
 function b64(bytes){const a=new Uint8Array(bytes);if(a.toBase64)return a.toBase64();let s='';for(let i=0;i<a.length;i+=16384)s+=String.fromCharCode(...a.subarray(i,i+16384));return btoa(s)}
@@ -42,20 +42,56 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 33')
+ updateNote('Приложение обновлено · версия 34')
  history.replaceState(null,'',location.pathname)
 }
-async function api(path,data={}){
+// The relay token is short-lived. A 401 must not tear down the page, a draft
+// or a live capture. Coalesce simultaneous renewals from poll, media and send.
+let renewal,renewProof
+async function renew(stale){
+ if(!active||!stale||!renewProof)throw Error('Войди в чат снова')
+ if(stale!==token)return
+ if(renewal)return renewal
+ renewal=(async()=>{
+  const credentials=await open('renew',renewProof)
+  if(!active)return
+  const result=await api('auth',credentials)
+  if(!active||stale!==token)return
+  if(result.slot!==slot||!result.token)throw Error('Проверь аккаунт')
+  token=result.token
+  liveFeed?.abort()
+  beatTime=0
+ })()
+ try{await renewal}finally{renewal=null}
+}
+function unavailable(){
+ return Object.assign(Error('Сервер чата не отвечает. Проверь подключение.'),{offline:true})
+}
+async function api(path,data={},retry=true){
+ const auth=path==='auth',used=auth?'':token
+ const timeout=auth?10000:path==='send'&&data.body?.length>1000000?120000:30000
  let r
  try{
- r=await fetch(API+'/'+path,{credentials:'omit',redirect:'error',method:'POST',headers:{'Content-Type':'application/json','X-Duo':token||''},body:JSON.stringify(data),signal:AbortSignal.timeout(path==='auth'?10000:30000)})
- }catch{
- throw Object.assign(Error('Сервер чата не отвечает. Проверь подключение или попробуй другую сеть.'),{offline:true})
+  r=await fetch(API+'/'+path,{credentials:'omit',redirect:'error',method:'POST',headers:{'Content-Type':'application/json','X-Duo':used||''},body:JSON.stringify(data),signal:AbortSignal.timeout(timeout)})
+ }catch{throw unavailable()}
+ if(r.status===401&&!auth&&retry){
+  await renew(used)
+  if(active)return api(path,data,false)
+  throw Error('Вход завершён')
  }
- if(r.status===401)location.reload()
- if(r.status===409){document.activeElement?.blur();updateNote('Доступна новая версия. Нажми «Обновить».');throw Error('Нажми «Обновить» рядом с логотипом both')}
- if(!r.headers.get('content-type')?.includes('application/json'))throw Error('Сервер сообщений недоступен')
- const v=await r.json();if(!r.ok)throw Object.assign(Error('Сервер отклонил запрос'),{status:r.status});return v
+ if(r.status===409){document.activeElement?.blur();updateNote('Доступна новая версия. Нажми «Обновить».');throw Error('Обнови both через профиль или экран входа')}
+ if(r.status>=500||r.status===408||r.status===429)throw unavailable()
+ if(!r.ok)throw Object.assign(Error('Сервер отклонил запрос'),{status:r.status})
+ if(!r.headers.get('content-type')?.includes('application/json'))throw unavailable()
+ try{return await r.json()}catch{throw unavailable()}
+}
+// All mutations of the local session and its encrypted journal share one
+// writer. Network waits never hold this lock, and failures cannot stall it.
+let writes=Promise.resolve()
+function writeLocal(fn){
+ const result=writes.then(()=>{if(active)return fn()})
+ writes=result.catch(()=>{})
+ return result
 }
 async function seal(id,value){
  const iv=random(12)
@@ -221,7 +257,7 @@ async function login(saved){
   response=await api('auth',credentials)
  }catch(e){
   if(e.offline&&profile.slot&&!profile.pending&&state.session&&state.pin){
-   reconnect=credentials
+   reconnect=true
   }else{
   if(e.status!==403)throw e
   if(!profile.pending)throw Error('Сервер не подтвердил ключ устройства. Не очищай данные браузера.')
@@ -232,8 +268,13 @@ async function login(saved){
   }
  }
  if(!saved&&!$('remember').checked)await del('quickEntry')
- if(response){token=response.token;slot=response.slot;profile.slot=slot;profile.pending=false;await set('profile',profile)}
+ if(response){
+  if(!response.token||![1,2].includes(response.slot)||(profile.slot&&profile.slot!==response.slot))throw Error('Не удалось подтвердить аккаунт')
+  token=response.token;slot=response.slot;profile.slot=slot;profile.pending=false;await set('profile',profile)
+ }
  else slot=profile.slot
+ // Kept only in memory. Never retain the registration invitation.
+ renewProof=(await seal('renew',{...credentials,slot,invite:''}))[1]
  $('password').value=$('invite').value=''
  if(response&&slot===1&&state.generation!==11){
   state.pin=null;state.session=null;state.out=[];state.generation=11
@@ -252,34 +293,58 @@ async function login(saved){
  const history=[]
  const allKeys=new Set(await db.keys(storage))
  const ids=[...allKeys].filter(id=>String(id).startsWith('msg'))
- for(let i=0;i<ids.length;i+=4){
-  await Promise.all(ids.slice(i,i+4).map(async id=>{
-   const summary='summary'+id.slice(3)
-   const source=allKeys.has(summary)?summary:id
-   const m=await open(source,await get(source))
+ let unreadable=0
+ async function readHistory(id,row,source){
+  const summary='summary'+id.slice(3)
+  try{
+   let m
+   try{m=await open(source,row)}
+   catch(error){
+    if(source===id)throw error
+    m=await open(id,await get(id))
+    source=id
+   }
+   if(!m||'msg'+m.id!==id||!Number.isFinite(m.time)||(m.kind==='text'&&typeof m.value!=='string'))throw Error()
+   if(m.expiry&&m.expiry<=Date.now()){db.delMany([id,summary,'film'+m.id],storage).catch(()=>{});return}
    if(isOldMedia(m)&&source===id){
     m.value='';m.lazy=true
     await setMany([await seal(summary,m)]).catch(()=>{})
    }
-   if(m.expiry&&m.expiry<=Date.now()){db.delMany([id,summary],storage).catch(()=>{});return}
    history.push(m)
-  }))
+  }catch{unreadable++}
+ }
+ // One read transaction per batch. Never fetch a batch of legacy movies at
+ // once when upgrading a vault which doesn't have compact summaries yet.
+ const compact=[],legacy=[]
+ for(const id of ids){
+  const summary='summary'+id.slice(3)
+  if(allKeys.has(summary))compact.push([id,summary])
+  else legacy.push([id,id])
+ }
+ for(const [keys,step] of [[compact,64],[legacy,16]]){
+  for(let i=0;i<keys.length;i+=step){
+   const batch=keys.slice(i,i+step)
+   const rows=await db.getMany(batch.map(([,source])=>source),storage)
+   await Promise.all(batch.map(([id,source],j)=>readHistory(id,rows[j],source)))
+  }
  }
  peer={name:state.peerName||'Собеседник'}
  for(const m of history.sort((a,b)=>a.time-b.time)){
   messages.set(m.id,m);older.push(m.id)
-  if(m.file&&!m.mine&&!allKeys.has('film'+m.id))transfer(m)
+  if(m.expiry)expiring.add(m.id)
+  if(m.file&&!m.mine&&!allKeys.has('film'+m.id))m.needsFilm=true
  }
  await loadOlder()
  await loadWallpaper();refreshCards();paintPin()
  peer=null;$('gate').hidden=true;$('chat').hidden=false;active=true
- if(!token){
+ if(state.pin&&session){
   $('who').textContent=displayName(state.peerName)
-  $('status').textContent='Нет связи · только чтение'
-  $('pair').hidden=true;$('stream').hidden=false;bottom()
-  warn('Открыта история на устройстве. Повторяем подключение…')
-  return
+  $('pair').hidden=true;$('stream').hidden=$('bar').hidden=false
+  syncInsets();bottom()
+  $('status').textContent=token?'Подключаемся…':'Нет связи · отправим позже'
  }
+ if(unreadable)warn('Не удалось прочитать часть истории. Записи сохранены на устройстве.')
+ if(!token){retryAt=Date.now()+4000;return}
  beat(true);await sync()
  }catch(err){
   if(saved&&!active){
@@ -321,7 +386,7 @@ window.addEventListener('pagehide',()=>{if(active)noteExit()})
 
 function lock(){
  if(!active)return
- active=false;$('chat').hidden=true
+ active=false;renewProof=null;reconnect=null;liveFeed?.abort();$('chat').hidden=true
  noteExit(true)
  location.reload()
 }
@@ -371,15 +436,17 @@ document.addEventListener('visibilitychange',()=>{
  document.documentElement.classList.toggle('privateView',document.hidden)
  if(!active)return
  if(document.hidden){
-  if(!choosing&&(!remembered||rec)){lock();return}
-  noteExit()
+  if(rec)cancelCapture?.()
+  if(!choosing&&!remembered){lock();return}
+  noteExit();playEpoch++
+  if(watching)shrink(watching)
   for(const el of document.querySelectorAll('audio,video'))el.pause()
  }else{
-  retryAt=0;beat(true);sync();resumeRounds()
+  retryAt=nextSend=nextPoll=0;beat(true);sync();drain();resumeRounds()
  }
 })
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
-const messages=new Map()
+const messages=new Map(),expiring=new Set()
 const kinds={video:'Видеокружок',audio:'Голосовое сообщение',photo:'Фото',clip:'Видео'}
 let target=null,typingUntil=0,beatTime=0,lastTyping=false,viewURL=null
 function beat(force=false){
@@ -409,12 +476,6 @@ async function loadOlder(){
  if(!older.length)return
  paging=(async()=>{
   const stream=$('stream'),batch=older.splice(-32)
-  for(const id of batch){
-   const m=messages.get(id)
-   if(!m?.lazy||m.kind==='video')continue
-   const v=await get('msg'+id)
-   if(v)m.value=(await open('msg'+id,v)).value
-  }
   const first=stream.firstElementChild,top=first?.getBoundingClientRect().top
   for(const id of batch.reverse()){
    const m=messages.get(id)
@@ -441,7 +502,7 @@ async function jump(id){
  },reduced?0:340)
 }
 function replyTo(id){
- if(id&&!token)return warn('Нет связи с сервером')
+ if(id&&!session)return warn('Подтверди подключение к чату')
  target=messages.has(id)?id:null
  $('answer').hidden=!target
  if(target){$('answer').animate([{opacity:0,translate:'0 9px'},{opacity:1,translate:'0 -2px',offset:.72},{translate:'0 0'}],{duration:245});quote($('draft'),id);$('line').focus({preventScroll:true})}
@@ -483,7 +544,7 @@ function linkify(el,str){
 const visibleRounds=new Set()
 let watching=null,playingVoice=null,playEpoch=0
 function previewRound(v){
- if(v.hasAttribute('src')&&v.isConnected&&v.paused&&!rec&&!document.hidden&&!watching&&!playingVoice&&visibleRounds.has(v))v.play().catch(()=>{})
+ if(v.hasAttribute('src')&&v.isConnected&&v.paused&&!rec&&!document.hidden&&!watching&&!playingVoice&&!$('viewer').open&&visibleRounds.has(v))v.play().catch(()=>{})
 }
 function resumeRounds(){
  if(rec||document.hidden||watching)return
@@ -528,7 +589,9 @@ function quiet(except){
  if(playingVoice&&playingVoice!==except){playingVoice.pause();playingVoice=null}
 }
 function inspect(m){
- quiet()
+ if(!$(m.id)||!m.url||$('viewer').open||rec||actions.open)return
+ quiet();playEpoch++
+ for(const v of visibleRounds)v.pause()
  const media=node(m.kind==='photo'?'img':'video')
  media.src=m.url
  if(m.kind==='clip'){media.controls=true;media.playsInline=true;media.autoplay=true}
@@ -537,7 +600,11 @@ function inspect(m){
  $('viewer').showModal()
 }
 $('dismiss').onclick=()=>$('viewer').close()
-$('viewer').onclose=()=>$('viewerBody').replaceChildren()
+$('viewer').onclose=()=>{
+ $('viewerBody').querySelector('video')?.pause()
+ $('viewerBody').replaceChildren()
+ resumeRounds()
+}
 const actions=$('actions')
 function paintPin(){
  const m=messages.get(state.fixed?.ref)
@@ -614,17 +681,21 @@ function removeMessage(id){
  if($('viewer').dataset.id===id)$('viewer').close()
  if(actions.dataset.id===id)closeMenu()
  const el=$(id),v=el?.querySelector('audio,video')
- if(el)waveReader.unobserve(el);if(v){if(v===watching)shrink(v);if(v===playingVoice)playingVoice=null;visibleRounds.delete(v);v.pause();observer.unobserve(v)}
+ if(el){
+  waveReader.unobserve(el);nearMedia.unobserve(el)
+  clearTimeout(shelf.get(el)?.timer);shelf.delete(el)
+ }
+ if(v){if(v===watching)shrink(v);if(v===playingVoice)playingVoice=null;visibleRounds.delete(v);v.pause();observer.unobserve(v)}
  if(m.kind==='video'){
   if(v)nearRounds.unobserve(v);clearTimeout(roundNodes.get(v)?.timer);roundNodes.delete(v)
   db.delMany(['film'+id,'summary'+id],storage).catch(()=>{})
   if(m.file&&!m.mine)api('drop',{received:true,id:m.file.id}).catch(()=>{})
  }
  if(m.url)URL.revokeObjectURL(m.url)
- messages.delete(id);el?.unmist?.();el?.remove()
+ messages.delete(id);expiring.delete(id);el?.unmist?.();el?.remove()
  if(state.hearts)delete state.hearts[id]
  updateQuotes(id)
- if(m.kind==='video')requestAnimationFrame(resumeRounds)
+ if(m.kind==='video'||m.kind==='audio')requestAnimationFrame(resumeRounds)
 }
 function messageStamp(m){
  const time=new Date(m.time).toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit'})
@@ -713,6 +784,7 @@ function gestures(el,m,single){
    if(watching?.parentElement===el)shrink(watching)
    roundNodes.get(el.querySelector('video')).pending=null
   }
+  if(shelf.has(el))shelf.get(el).pending=null
   if(playingVoice?.parentElement===el)playingVoice.pause()
   like(m.id);return
  }
@@ -749,7 +821,8 @@ function takeFog(){
  const enabled=drop.getAttribute('aria-pressed')==='true'
  setFog(false);return enabled
 }
-drop.onpointerdown=e=>e.preventDefault()
+// Cancelling pointerdown on WebKit can suppress the click entirely.
+drop.onmousedown=e=>e.preventDefault()
 drop.onclick=()=>setFog(drop.getAttribute('aria-pressed')!=='true')
 // Snapshots use bubble-relative coordinates. Coalesce movement while the
 // encrypted queue is busy, and always include the last stroke on release.
@@ -759,10 +832,12 @@ function acceptWipe(w,remote){
  if(typeof w.done!=='boolean'||!Array.isArray(w.points)||w.points.length>256||
     !w.points.every(p=>Array.isArray(p)&&p.length===3&&p.every(v=>Number.isInteger(v)&&v>=0&&v<=1000)&&p[2]<=1))return false
  const old=state.wipes?.[m.id]
- if(old?.done||(!w.done&&w.points.length<=(old?.points.length||0)))return false
+ const seq=Number.isSafeInteger(w.seq)&&w.seq>=w.points.length?w.seq:w.points.length
+ if(old?.done||(!w.done&&seq<=(old?.seq||old?.points?.length||0)))return false
+ const box=Array.isArray(w.box)&&w.box.length===2&&w.box.every(n=>Number.isInteger(n)&&n>0&&n<=100000)?w.box:null
  state.wipes??={}
- state.wipes[m.id]=w.done?{done:true}:{points:w.points}
- if(remote)$(m.id)?.followMist?.(w)
+ state.wipes[m.id]=w.done?{done:true}:{points:w.points,seq,box}
+ if(remote)$(m.id)?.followMist?.({...w,box})
  if(w.done)updateQuotes(m.id)
  return true
 }
@@ -783,7 +858,7 @@ function mist(el,m){
  cover.append(frost)
  el.classList.add('fogged')
  el.append(cover)
- let last,travel=0,done=false,defs,trails,frame
+ let last,done=false,defs,trails,frame
  function svg(tag,attrs){
   const n=document.createElementNS('http://www.w3.org/2000/svg',tag)
   for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v)
@@ -813,12 +888,39 @@ function mist(el,m){
    cover.remove();defs?.remove();original.replaceWith(...original.childNodes);el.classList.remove('fogged');delete el.unmist;delete el.followMist
   }
  }
- const points=state.wipes?.[m.id]?.points?.slice()||[]
+ const saved=state.wipes?.[m.id]
+ const points=saved?.points?.slice()||[]
+ let seq=saved?.seq||points.length,box=saved?.box
+ function brush(w,h){return Math.min(44,.62*Math.min(w,h))}
+ // Count distinct patches of glass. Moving back over a cleared strip should
+ // not open a photo. Recompute from the stored trail after a reload, too.
+ function cleared(){
+  const [w,h]=box,radius2=(brush(w,h)/2)**2
+  const grid=32
+  let hits=0
+  for(let i=0;i<grid;i++)for(let j=0;j<grid;j++){
+   const x=(i+.5)*w/grid,y=(j+.5)*h/grid
+   for(let k=1;k<points.length;k++){
+    const [ex,ey,start]=points[k]
+    if(start)continue
+    const a=points[k-1],px=a[0]*w/1000,py=a[1]*h/1000
+    const dx=ex*w/1000-px,dy=ey*h/1000-py
+    const t=Math.max(0,Math.min(1,((x-px)*dx+(y-py)*dy)/(dx*dx+dy*dy||1)))
+    if((x-px-t*dx)**2+(y-py-t*dy)**2<=radius2){hits++;break}
+   }
+  }
+  return hits/(grid*grid)
+ }
  let shown=points.length,finishAfter=false,travelStart=true,queued=false,timer,changed=false
  function draw(){
   if(done||!el.isConnected||!shown||!cover.clientWidth||!cover.clientHeight)return
   if(!trails)startMask()
-  const sx=cover.clientWidth/1000,sy=cover.clientHeight/1000
+  const [w,h]=box||[cover.clientWidth,cover.clientHeight]
+  const sx=w/1000,sy=h/1000
+  for(const trail of trails){
+   trail.setAttribute('stroke-width',box?brush(w,h):44)
+   trail.setAttribute('transform','scale('+cover.clientWidth/w+' '+cover.clientHeight/h+')')
+  }
   let d=''
   for(let i=0;i<shown;i++){
    let [x,y,start]=points[i]
@@ -846,12 +948,13 @@ function mist(el,m){
  if(m.mine){
   // Outgoing covers have no local reveal handlers, including keyboard.
   el.followMist=w=>{
+   box=state.wipes[m.id]?.box||box||w.box
    points.splice(0,points.length,...w.points)
    finishAfter=w.done
    if(frame)return
    const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
    let first
-   const from=shown
+   const from=Math.min(shown,points.length)
    function play(now){
     if(done||!el.isConnected)return
     first??=now
@@ -869,7 +972,7 @@ function mist(el,m){
   clearTimeout(timer);timer=null
   if(!changed||queued||!m.sharedMist||!messages.has(m.id))return
   changed=false;queued=true
-  try{await send('hello',{wipe:{id:m.id,points:points.slice(),done}})}
+  try{await send('hello',{wipe:{id:m.id,points:points.slice(),seq,box,done}})}
   catch(e){warn(e)}
   finally{queued=false;if(changed)flush()}
  }
@@ -887,18 +990,50 @@ function mist(el,m){
   e.stopPropagation()
   if(!last||!e.isPrimary||done)return
   const x=e.clientX,y=e.clientY,d=Math.hypot(x-last[0],y-last[1])
-  if(d<2)return
+  if(d<3)return
   const r=cover.getBoundingClientRect()
   const norm=v=>Math.max(0,Math.min(1000,Math.round(v*1000)))
-  function add(x,y,move){points.push([norm((x-r.left)/r.width),norm((y-r.top)/r.height),move])}
+  box??=[cover.clientWidth,cover.clientHeight]
+  function add(x,y,move){
+   const p=[norm((x-r.left)/r.width),norm((y-r.top)/r.height),move]
+   const b=points.at(-1),a=points.at(-2)
+   if(b&&p[0]===b[0]&&p[1]===b[1]&&!move)return
+   // Keep the ends of straight strokes, not every pointer event.
+   if(!move&&a&&!b[2]){
+    const dx=(p[0]-a[0])*box[0]/1000,dy=(p[1]-a[1])*box[1]/1000
+    const u=(b[0]-a[0])*box[0]/1000,v=(b[1]-a[1])*box[1]/1000
+    const len=Math.hypot(dx,dy),dot=u*dx+v*dy
+    if(dot>0&&dot<len*len&&Math.abs(u*dy-v*dx)<len*1.25)points.pop()
+   }
+   points.push(p);seq++
+  }
   if(travelStart){add(last[0],last[1],1);travelStart=false}
   add(x,y,0);shown=points.length
   if(!frame)frame=requestAnimationFrame(()=>{frame=0;draw()})
-  last=[x,y];travel+=d;changed=true
-  if(travel>=Math.max(28,Math.min(240,r.width*.65+r.height*.22))||points.length>=254)complete()
-  else if(!timer)timer=setTimeout(flush,150)
+  last=[x,y];changed=true
+  // A full packet is not the same as a fully cleared message. Decimate
+  // the densest stroke interiors while keeping separate strokes separate.
+  if(points.length>=254){
+   for(let i=points.length-2;i>0&&points.length>185;i-=2){
+    if(!points[i][2]&&!points[i+1][2])points.splice(i,1)
+   }
+   // Bound many tiny strokes without drawing a line between two gestures.
+   while(points.length>250){
+    points.shift()
+    points[0]=[points[0][0],points[0][1],1]
+   }
+   shown=points.length
+  }
+  if(!timer)timer=setTimeout(flush,150)
  }
- cover.onpointercancel=cover.onpointerup=e=>{e.stopPropagation();last=null;flush()}
+ cover.onpointercancel=cover.onpointerup=e=>{
+  e.stopPropagation()
+  if(!last||!e.isPrimary)return
+  if(e.type==='pointerup')cover.onpointermove(e)
+  last=null
+  if(!done&&box&&points.length>=2&&cleared()>=.72)complete()
+  else flush()
+ }
  cover.oncontextmenu=e=>{e.preventDefault();e.stopPropagation()}
 }
 
@@ -916,39 +1051,64 @@ async function fileJob(op,bytes,file,n){
    additionalData:enc.encode('both.round.1/'+file.id+'/'+n)},k,new Uint8Array(bytes,12))
  }
 }
+let workerRetry=0
 function workerJob(op,bytes,file,n){
  return new Promise((resolve,reject)=>{
-  if(!worker27){
-   worker27=new Worker('./media.js?v=27')
-   worker27.onmessage=({data})=>{
-    const job=jobs.get(data.job);jobs.delete(data.job)
+  if(Date.now()<workerRetry)throw Error('Модуль видео недоступен')
+  const worker=worker27??=new Worker('./media.js?v=27')
+  function failed(e){
+   if(worker!==worker27)return
+   e?.preventDefault()
+   worker.terminate();worker27=null;workerRetry=Date.now()+15000
+   for(const j of jobs.values()){
+    clearTimeout(j.timer)
+    j.reject(Error('Модуль видео недоступен'))
+   }
+   jobs.clear()
+  }
+  if(!worker.onmessage){
+   worker.onmessage=({data})=>{
+    const job=jobs.get(data.job)
+    if(!job)return
+    clearTimeout(job.timer);jobs.delete(data.job)
     if(data.error)job.reject(Error('Не удалось проверить видео'));else job.resolve(data.result)
    }
-   worker27.onerror=()=>{worker27.terminate();worker27=null;for(const j of jobs.values())j.reject(Error('Модуль видео недоступен'));jobs.clear()}
+   worker.onerror=worker.onmessageerror=failed
   }
   const job=++jobSeq
-  jobs.set(job,{resolve,reject})
-  worker27.postMessage({job,op,bytes,id:file?.id,secret:file?raw(file.secret):null,n})
+  jobs.set(job,{resolve,reject,timer:setTimeout(failed,8000)})
+  try{worker.postMessage({job,op,bytes,id:file?.id,secret:file?raw(file.secret):null,n})}
+  catch{failed()}
  })
 }
 const wait27=ms=>new Promise(r=>setTimeout(r,ms))
 let slots27=0
-async function part27(file,n,bytes){
+async function part27(file,n,bytes,retry=true){
  while(slots27>=3)await wait27(50)
  slots27++
  try{
+  const used=token
   const r=await fetch(API+'/part?id='+file.id+'&n='+n+'&put='+(bytes?1:0),{
-   method:'POST',credentials:'omit',redirect:'error',headers:{'Content-Type':'application/octet-stream','X-Duo':token},
+   method:'POST',credentials:'omit',redirect:'error',headers:{'Content-Type':'application/octet-stream','X-Duo':used},
    body:bytes||new Uint8Array(1),signal:AbortSignal.timeout(25000)
   })
-  if(!r.ok)throw Error('Часть видео недоступна')
-  return bytes?r.json():r.arrayBuffer()
+  if(r.status===401&&retry){
+   await renew(used)
+   if(active)return part27(file,n,bytes,false)
+  }
+  if(!r.ok)throw Object.assign(Error('Часть видео недоступна'),{status:r.status})
+  return await (bytes?r.json():r.arrayBuffer())
  }finally{slots27--}
 }
 async function parallel27(count,fn){
  let cursor=0
- const run=async()=>{while(cursor<count)await fn(cursor++)}
- await Promise.all([run(),run()])
+ const run=async()=>{
+  try{while(cursor<count)await fn(cursor++)}
+  catch(e){cursor=count;throw e}
+ }
+ const jobs=await Promise.allSettled([run(),run()])
+ const failed=jobs.find(j=>j.status==='rejected')
+ if(failed)throw failed.reason
 }
 function stageRound(){
  const file={id:crypto.randomUUID(),secret:b64(random(32))}
@@ -974,18 +1134,19 @@ function stageRound(){
   await Promise.all(tasks)
   if(begin)api('drop',{id:file.id}).catch(()=>{})
  }
- async function finish(blob,mime){
-  const reply=target
-  if(reply)replyTo(null)
+ async function finish(blob,mime,reply){
   const m={kind:'video',id:slot+':'+crypto.randomUUID(),time:Date.now(),expiry:0,mime,value:'',mine:true,file,pending:true,reply}
   file.count=tasks.length;file.size=blob.size
   // Local save waits for encryption only, never for a slow upload.
   await Promise.all(encrypted)
   if(!file.count||file.count>80||parts.filter(Boolean).length!==file.count){
-   cancel();return send('video',b64(await blob.arrayBuffer()),mime)
+   cancel();return send('video',b64(await blob.arrayBuffer()),mime,false,reply)
   }
   await setMany([await seal('msg'+m.id,m),['film'+m.id,parts]])
   show(m)
+  // Reuse the captured Blob for local playback without reading it back.
+  const v=$(m.id)?.querySelector('video')
+  if(v)bindRound(v,blob)
   transfer(m,parts,tasks,sent)
  }
  const encrypted=[]
@@ -998,7 +1159,7 @@ function transfer(m,parts,tasks=[],sent=new Set()){
   const f=m.file
   for(let retry=0;messages.has(m.id);retry++){
    try{
-    if(!token||!active||document.hidden){await wait27(800);retry--;continue}
+    if(!token||!canExchange||!active||document.hidden){await wait27(800);retry--;continue}
     if(m.mine){
      const result=await api('begin',{id:f.id})
      if(!result.count){
@@ -1013,24 +1174,38 @@ function transfer(m,parts,tasks=[],sent=new Set()){
      await send('publish',m.id)
     }else{
      parts??=[]
+     const decoded=[]
      await parallel27(f.count,async n=>{
       if(!messages.has(m.id)||parts[n])return
       const bytes=await part27(f,n)
       if(bytes.byteLength>262172)throw Error()
-      await fileJob('decrypt',bytes,f,n)
+      const plain=await fileJob('decrypt',bytes,f,n)
+      const video=$(m.id)?.querySelector('video')
+      if(video&&roundNodes.get(video)?.near)decoded[n]=plain
       parts[n]=bytes
      })
      if(!messages.has(m.id))break
      if(parts.reduce((sum,b)=>sum+b.byteLength-28,0)!==f.size)throw Error()
      await set('film'+m.id,parts)
      if(!messages.has(m.id)){await del('film'+m.id);break}
+     delete m.needsFilm
+     const video=$(m.id)?.querySelector('video')
+     if(video&&roundNodes.get(video)?.near&&decoded.filter(Boolean).length===f.count){
+      bindRound(video,new Blob(decoded,{type:playbackType(m)}))
+     }
      api('drop',{received:true,id:f.id}).catch(()=>{})
     }
     $(m.id)?.classList.remove('transferring')
     const v=$(m.id)?.querySelector('video')
     if(v&&roundNodes.get(v)?.near)warmRound(v)
     return
-   }catch{
+   }catch(e){
+    if(retry>=2&&!m.mine&&e?.status===404){
+     $(m.id)?.classList.remove('transferring')
+     m.missingFilm=true
+     if($(m.id))warn('Не удалось загрузить кружок. Коснись его, чтобы повторить.')
+     return
+    }
     if(retry===1)warn('Повторяем передачу кружка…')
     if(m.mine)sent.clear()
     await wait27(Math.min(30000,1000*2**Math.min(5,retry)))
@@ -1044,9 +1219,18 @@ function transfer(m,parts,tasks=[],sent=new Set()){
 function playbackType(m){
  return (m.mime||'').split(';')[0].trim()
 }
+function bindRound(v,blob){
+ const item=roundNodes.get(v)
+ if(!item||!v.isConnected||v.hasAttribute('src'))return
+ item.m.url=URL.createObjectURL(blob);v.preload='auto';v.src=item.m.url
+ const pending=item.pending
+ item.pending=null
+ if(pending&&pending.epoch===playEpoch&&visibleRounds.has(v)&&!document.hidden&&!rec)pending.play()
+ else previewRound(v)
+}
 async function warmRound(v){
  const item=roundNodes.get(v)
- if(!item||item.loading||v.hasAttribute('src'))return
+ if(!item||item.m.needsFilm||item.loading||v.hasAttribute('src'))return
  const {m}=item
  item.loading=true
  try{
@@ -1062,11 +1246,7 @@ async function warmRound(v){
    blob=new Blob([await fileJob('decode',old.value)],{type:playbackType(m)})
   }
   if(!item.near||!v.isConnected)return
-  m.url=URL.createObjectURL(blob);v.preload='auto';v.src=m.url
-  const pending=item.pending
-  item.pending=null
-  if(pending&&pending.epoch===playEpoch&&visibleRounds.has(v)&&!document.hidden&&!rec)pending.play()
-  else previewRound(v)
+  bindRound(v,blob)
  }catch{item.pending=null;if(v.isConnected)warn('Не удалось прочитать кружок')}
  finally{item.loading=false}
 }
@@ -1107,23 +1287,100 @@ async function connectFeed(){
   if(active&&!document.hidden)setTimeout(connectFeed,count<2?61000:350)
  }
 }
-document.addEventListener('visibilitychange',()=>{if(document.hidden)liveFeed?.abort();else if(active)sync()})
+document.addEventListener('visibilitychange',()=>{if(document.hidden)liveFeed?.abort()})
 
+// Long histories keep only lightweight message metadata in memory.
+// Decrypt nearby media on demand and cap concurrent reads on iPhones.
+const shelf=new WeakMap()
+let mediaRead=Promise.resolve()
+function bindMedia(el,blob){
+ const item=shelf.get(el)
+ if(!item||!el.isConnected||item.m.url)return
+ const {m}=item
+ m.url=URL.createObjectURL(blob)
+ if(m.kind==='audio'){
+  const audio=el.querySelector('audio')
+  audio.src=m.url
+  if(!item.wave){m.audioBlob=blob;waveReader.observe(el);item.wave=true}
+ }else{
+  const elements=el.querySelectorAll('.attachment')
+  const pic=elements[0],stream=$('stream')
+  pic.addEventListener(m.kind==='photo'?'load':'loadedmetadata',()=>{
+   if(!el.isConnected||stream.hidden||!m.url)return
+   const bottom=atEnd(),above=el.getBoundingClientRect().bottom<=readingArea().top
+   const h=el.offsetHeight
+   for(const node of elements){node.style.width='';node.style.height=''}
+   if(bottom)stream.scrollTop=stream.scrollHeight
+   else if(above)stream.scrollTop+=el.offsetHeight-h
+  },{once:true})
+  for(const node of elements)node.src=m.url+(m.kind==='clip'?'#t=0.1':'')
+ }
+ if(item.pending===playEpoch&&!document.hidden&&!rec)item.open()
+ item.pending=null
+}
+function readMedia(el){
+ const item=shelf.get(el)
+ if(!item||item.loading||item.m.url)return
+ item.loading=true
+ mediaRead=mediaRead.then(async()=>{
+  const {m}=item
+  try{
+   if(!item.near||!el.isConnected)return
+   const id='msg'+m.id
+   const data=await open(id,await get(id))
+   if(!item.near||!el.isConnected)return
+   const bytes=await fileJob('decode',data.value)
+   if(item.near)bindMedia(el,new Blob([bytes],{type:playbackType(m)}))
+  }catch{
+   item.pending=null
+   if(el.isConnected&&item.near)warn('Не удалось открыть вложение. Коснись его, чтобы повторить.')
+  }finally{item.loading=false}
+ })
+}
+function releaseMedia(el){
+ const item=shelf.get(el)
+ if(!item||item.near||!item.m.url)return
+ const {m}=item
+ if(($('viewer').open&&$('viewer').dataset.id===m.id)||el.contains(playingVoice)){
+  item.timer=setTimeout(()=>releaseMedia(el),3000);return
+ }
+ const audio=el.querySelector('audio')
+ if(audio){
+  if(m.audioBlob){waveReader.unobserve(el);delete m.audioBlob;item.wave=false}
+  audio.removeAttribute('src');audio.load()
+ }else{
+  const nodes=el.querySelectorAll('.attachment')
+  const w=nodes[0].offsetWidth,h=nodes[0].offsetHeight
+  for(const p of nodes){
+   if(w&&h){p.style.width=w+'px';p.style.height=h+'px'}
+   p.removeAttribute('src');p.load?.()
+  }
+ }
+ URL.revokeObjectURL(m.url);delete m.url
+}
+const nearMedia=new IntersectionObserver(items=>{
+ for(const {target:el,isIntersecting} of items){
+  const item=shelf.get(el)
+  if(!item)continue
+  item.near=isIntersecting
+  clearTimeout(item.timer)
+  if(item.near)readMedia(el)
+  else{item.pending=null;item.timer=setTimeout(()=>releaseMedia(el),3500)}
+ }
+},{root:$('stream'),rootMargin:'650px 0px'})
 function show(m,prepend=false){
  if(m.expiry&&m.expiry<=Date.now()){del('msg'+m.id);return}
  const s=$('stream'),stick=!prepend&&(s.scrollHeight-s.scrollTop-s.clientHeight<110||m.mine)
  messages.set(m.id,m)
+ if(m.expiry)expiring.add(m.id)
  const el=node('div','msg'+(m.mine?' mine':''));el.id=m.id
  if(m.reply){
  const q=node('button','quote');q.dataset.ref=m.reply;quote(q,m.reply);el.append(q)
  }
- let single
+ let single,blob
  if(m.kind==='text'){const content=node('span','messageText');linkify(content,m.value);el.append(content)}
  else{
- if(m.kind!=='video'){
-  const mediaBlob=new Blob([raw(m.value)],{type:playbackType(m)});m.url=URL.createObjectURL(mediaBlob)
-  if(m.kind==='audio')m.audioBlob=mediaBlob
- }
+ if(m.kind!=='video'&&!m.lazy)blob=new Blob([raw(m.value)],{type:playbackType(m)})
  delete m.value
  if(m.kind==='video'){
  el.classList.add('circleMessage')
@@ -1133,11 +1390,19 @@ function show(m,prepend=false){
  el.append(v);observer.observe(v)
  if(m.file){
   if(m.mine&&m.pending)el.classList.add('transferring')
-  if(!m.mine&&(!prepend||moving.has(m.id))){el.classList.add('transferring');transfer(m)}
+  if(!m.mine&&!m.missingFilm&&(!prepend||m.needsFilm||moving.has(m.id))){
+   el.classList.add('transferring')
+   if(!prepend){m.needsFilm=true;transfer(m)}
+  }
  }
  single=()=>{
   if(!v.isConnected||rec)return
   if(!v.hasAttribute('src')){
+   if(m.missingFilm){
+    delete m.missingFilm
+    el.classList.add('transferring')
+    transfer(m)
+   }
    quiet(v)
    const item=roundNodes.get(v)
    item.near=true;item.pending={epoch:++playEpoch,play:single}
@@ -1160,7 +1425,7 @@ function show(m,prepend=false){
  }
  v.onended=()=>{if(v===watching)shrink(v)}
  }else if(m.kind==='audio'){
- const a=node('audio');a.src=m.url;a.preload='metadata'
+ const a=node('audio');a.preload='metadata'
  el.classList.add('voiceMessage')
  const voice=node('div','voice'),icon=node('span','playMark'),wave=node('div','wave')
  voice.append(icon,wave);el.append(a,voice)
@@ -1173,7 +1438,6 @@ function show(m,prepend=false){
   voice.setAttribute('aria-label',a.paused?'Воспроизвести':'Пауза')
   bars.forEach((b,i)=>b.classList.toggle('heard',i<progress*bars.length))
  }
- waveReader.observe(el)
  voice.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();single()}}
  a.ontimeupdate=a.onpause=a.onplay=refresh;refresh()
  a.onpause=a.onended=()=>{
@@ -1194,12 +1458,24 @@ function show(m,prepend=false){
  }else{
  el.classList.add('mediaMessage')
  const pic=node(m.kind==='photo'?'img':'video','attachment')
- pic.src=m.url
- if(m.kind==='clip'){pic.muted=true;pic.playsInline=true;pic.preload='metadata';pic.src+='#t=0.1'}
+ if(m.kind==='photo')pic.decoding='async'
+ pic.style.width='min(64vw,245px)';pic.style.height='min(44vw,175px)'
+ if(m.kind==='clip'){pic.muted=true;pic.playsInline=true;pic.preload='metadata'}
  el.append(pic);if(m.kind==='clip')el.append(node('span','clipLabel','▶'))
  single=()=>{if(!el.classList.contains('fogged'))inspect(m)}
  }
  }
+ const inline=!!single&&m.kind!=='video'
+ if(inline){
+  const item={m,open:single}
+  shelf.set(el,item)
+  single=()=>{
+   if(!el.isConnected||rec||el.classList.contains('fogged'))return
+   if(m.url)return item.open()
+   item.near=true;item.pending=++playEpoch;readMedia(el)
+  }
+ }
+ if(m.mine&&state.out.some(p=>p.id===m.id))el.classList.add('queued')
  const detail=node('small','',messageStamp(m))
  const heart=node('button','heart');heart.onclick=()=>like(m.id)
  const arrow=node('span','replyArrow')
@@ -1207,16 +1483,9 @@ function show(m,prepend=false){
  arrow.innerHTML='<svg viewBox="0 0 24 24"><path d="M10 5 3 12l7 7v-4q8-1 11 4-1-10-11-10z"/></svg>'
  el.append(detail,heart,arrow);if(prepend)s.prepend(el);else s.append(el);drawHeart(m.id);gestures(el,m,single)
  if(m.fog&&(!m.mine||m.sharedMist)&&!state.wipes?.[m.id]?.done&&['text','photo'].includes(m.kind))mist(el,m)
- if(m.kind==='photo'||m.kind==='clip'){
-  const attachment=el.querySelector('.attachment')
-  const initial=el.offsetHeight
-  attachment.addEventListener(m.kind==='photo'?'load':'loadedmetadata',()=>{
-   if(!el.isConnected||s.hidden)return
-   const growth=el.offsetHeight-initial
-   if(growth<=0)return
-   if(s.scrollHeight-s.scrollTop-s.clientHeight-growth<24)bottom()
-   else if(el.getBoundingClientRect().top+initial<readingArea().top)s.scrollTop+=growth
-  },{once:true})
+ if(inline){
+  if(blob)bindMedia(el,blob)
+  nearMedia.observe(el)
  }
  for(const q of s.querySelectorAll('button.quote:disabled'))if(q.dataset.ref===m.id)quote(q,m.id)
  if(stick)bottom()
@@ -1244,16 +1513,22 @@ function syncInsets(){
  if(stick)bottom()
  else if(y>0)chatStream.scrollTop=y+shift
 }
-const layoutObserver=new ResizeObserver(syncInsets)
+let insetFrame=0
+function scheduleInsets(){
+ if(!insetFrame)insetFrame=requestAnimationFrame(()=>{insetFrame=0;syncInsets()})
+}
+const layoutObserver=new ResizeObserver(scheduleInsets)
 for(const element of [chatHeader,composerBar,pinBar,chatStream])layoutObserver.observe(element)
 function bottom(){const s=$('stream');s.scrollTop=s.scrollHeight}
 setInterval(()=>{
- for(const [id,m] of messages){
- if(!m.expiry||m.expiry>Date.now())continue
- removeMessage(id);del('msg'+id)
+ for(const id of expiring){
+  const m=messages.get(id)
+  if(!m||m.expiry>Date.now())continue
+  removeMessage(id)
+  db.delMany(['msg'+id,'summary'+id,'film'+id],storage).catch(warn)
  }
 },500)
-async function queue(kind,value='',mime='',fog=false){
+async function queue(kind,value='',mime='',fog=false,reply=null){
  if(kind==='hello'&&value?.wipe&&!acceptWipe(value.wipe,false))return
  if(kind==='publish'){
   const local=messages.get(value)
@@ -1264,7 +1539,7 @@ async function queue(kind,value='',mime='',fog=false){
   state.out.push({id,body,expiry:0,alert:true})
   state.session=b64(session.serialise())
   await setMany([await seal('state',state),await seal('msg'+id,{...packet,mine:true})])
-  delete local.pending
+  delete local.pending;$(id)?.classList.add('queued')
   return
  }
  const control=kind==='edit'||kind==='delete'
@@ -1283,7 +1558,7 @@ async function queue(kind,value='',mime='',fog=false){
  }else if(kind==='heart'){
  if(!messages.has(value))return
  m.target=value;m.on=!state.hearts?.[value]?.me;m.expiry=messages.get(value).expiry
- }else if(target&&kind!=='hello')m.reply=target
+ }else if(reply&&messages.has(reply))m.reply=reply
  const body=b64(Session.encrypt(session,enc.encode(JSON.stringify(m))).serialise())
  if(kind==='hello'&&value?.fixed)acceptPin(value.fixed,slot)
  if(kind==='hello'&&value?.card)state.myCard=value.card
@@ -1291,7 +1566,7 @@ async function queue(kind,value='',mime='',fog=false){
  if(control)return changeMessage(kind,value,mime,true)
  if(kind==='heart')updateHeart(m,true)
  await commit(['hello','heart'].includes(kind)?null:{...m,mine:true})
- if(m.reply)replyTo(null)
+
 }
 async function receive(item){
  if(!state.seen.includes(item.id)){
@@ -1318,34 +1593,71 @@ async function receive(item){
  }else if(m.kind==='hello'&&m.op)await changeMessage(m.op,m.target,m.value,false)
  else await commit(['hello','heart'].includes(m.kind)?null:{...m,mine:false})
  }
- await api('ack',{id:item.id})
+
+}
+let canExchange=false,peerChanged=false,draining=false,nextSend=0,sendFailures=0,nextPoll=0,pollFailures=0
+function backoff(failures){return Math.min(30000,900*2**Math.min(6,failures-1))}
+function unavailableStatus(){
+ if(!active)return
+ $('status').classList.remove('live')
+ $('status').textContent=state.out.length?'Нет связи · отправим позже':'Восстанавливаем связь…'
+}
+async function drain(){
+ if(draining||!active||!token||!canExchange||document.hidden||Date.now()<nextSend)return
+ draining=true
+ try{
+  while(active&&token&&canExchange&&!document.hidden){
+   // Wait for the previous write transaction, not for a poll or an ACK.
+   const packet=await writeLocal(()=>state.out[0])
+   if(!packet||!active||!canExchange)break
+   if(!packet.expiry||packet.expiry>Date.now())await api('send',packet)
+   await writeLocal(async()=>{
+    if(state.out[0]?.id!==packet.id)return
+    state.out.shift()
+    await commit()
+    $(packet.id)?.classList.remove('queued')
+   })
+   nextSend=sendFailures=0
+  }
+ }catch(e){
+  const delay=backoff(++sendFailures)
+  nextSend=Date.now()+delay
+  if(e.offline)unavailableStatus()
+  else if(sendFailures===1)warn(e)
+  setTimeout(drain,delay+10)
+ }finally{
+  draining=false
+  if(active&&canExchange&&state.out.length&&nextSend<=Date.now()&&!document.hidden)setTimeout(drain,0)
+ }
 }
 async function sync(verify=false){
  if(!active||document.hidden)return
- if(busy){if(verify)setTimeout(()=>sync(true),100);return}
+ if(busy){if(verify)setTimeout(()=>sync(true),100);else wakeAgain=true;return}
+ if(!verify&&Date.now()<nextPoll)return
  busy=true
  try{
  if(!token){
   if(!reconnect||Date.now()<retryAt)return
   retryAt=Date.now()+14000
   try{
-   const restored=await api('auth',reconnect)
+   const restored=await api('auth',await open('renew',renewProof))
    if(!active)return
    if(restored.slot!==slot)throw Error('Аккаунт изменился')
    token=restored.token;reconnect=null;beat(true)
-  }catch(e){if(!e.offline){reconnect=null;lock()}return}
+  }catch(e){
+   if(!e.offline){reconnect=null;$('status').textContent='Нужно войти снова';warn('Не удалось подтвердить вход. История сохранена на устройстве.')}
+   return
+  }
  }
  const r=await api('poll')
- if(r.media===27){
-  mediaReady=!!r.peerMedia
-  connectFeed()
-  if(!resumed27){resumed27=true;for(const m of messages.values())if(m.mine&&m.pending&&m.file)transfer(m)}
- }
+ if(!active)return
  lastPresence={online:r.online,lastSeen:r.lastSeen,left:r.left,typing:r.typing,received:Date.now()}
  if($('presenceCard').open)renderPresence()
- if(state.pin&&r.peer?.bundle!==state.pin)throw Error('Ключ изменился. Обмен остановлен.')
+ if((state.pin&&r.peer?.bundle!==state.pin)||(peer&&peer.bundle!==r.peer?.bundle)){
+  canExchange=mediaReady=false;peerChanged=true
+  throw Error('Ключ изменился. Обмен остановлен.')
+ }
  if(!r.peer){$('status').textContent='Ожидание регистрации';return}
- if(peer&&peer.bundle!==r.peer.bundle)throw Error('Ключ изменился. Закройте чат.')
  if(state.peerName!==r.peer.name){state.peerName=r.peer.name;refreshCards()}
  peer=r.peer;$('who').textContent=displayName(peer.name)
  if(!state.pin){
@@ -1360,6 +1672,16 @@ async function sync(verify=false){
  state.pin=peer.bundle
  if(slot===1){session=Session.init_from_prekey(identity,bundle);state.pre=null;await queue('hello')}else await commit()
  }
+ canExchange=true;peerChanged=false
+ if(r.media===27){
+  mediaReady=!!r.peerMedia
+  connectFeed()
+  if(!resumed27){
+   resumed27=true
+   for(const m of messages.values())if(m.file&&(m.mine?m.pending:m.needsFilm))transfer(m)
+  }
+ }
+ if(state.out.length)drain()
  function displayChat(){
  if(session){
  if(!preparing)preparePush()
@@ -1371,7 +1693,10 @@ async function sync(verify=false){
  // Restore a verified chat even while the next attachment is being processed.
  displayChat()
  if(r.item){
-  try{await receive(r.item)}
+  try{
+   await writeLocal(()=>receive(r.item))
+   if(active)await api('ack',{id:r.item.id})
+  }
   catch(e){
    if(!session){$('heading').textContent='Не удалось принять сообщение';$('hint').textContent='Оно осталось в очереди. Повторяем попытку.'}
    if(e.message==='Field too long')throw Error('Слишком большое вложение. Сообщение сохранено в очереди.')
@@ -1379,27 +1704,46 @@ async function sync(verify=false){
   }
   displayChat()
  }
- if(session&&!state.askedCard){state.askedCard=true;await queue('hello',{askCard:true})}
- if(state.out.length){
- const packet=state.out[0]
- if(!packet.expiry||packet.expiry>Date.now())await api('send',packet)
- state.out.shift();await commit()
- }
- if(r.item||state.out.length)setTimeout(()=>sync(),100)
- }catch(e){$('status').textContent='Обмен приостановлен';warn(e)}
- finally{busy=false;if(wakeAgain){wakeAgain=false;setTimeout(()=>sync(),40)}}
+ if(session&&!state.askedCard)await writeLocal(async()=>{
+  state.askedCard=true
+  await queue('hello',{askCard:true})
+ })
+ if(state.out.length)drain()
+ nextPoll=pollFailures=0
+ if(r.item)setTimeout(()=>sync(),40)
+ }catch(e){
+  nextPoll=Date.now()+backoff(++pollFailures)
+  if(e.offline)unavailableStatus()
+  else{$('status').textContent='Обмен приостановлен';if(pollFailures===1)warn(e)}
+ }finally{busy=false;if(wakeAgain){wakeAgain=false;setTimeout(()=>sync(),40)}}
 }
 $('verify').onclick=()=>sync(true)
-window.addEventListener('online',()=>{retryAt=0;sync()})
+window.addEventListener('online',()=>{
+ retryAt=nextSend=nextPoll=0;beat(true);sync();drain()
+})
 let resumed27=false
-setInterval(()=>{if(Date.now()-feedTime>6500||state?.out?.length)sync()},2100)
-async function send(...args){
- while(busy)await new Promise(r=>setTimeout(r,60))
- if(!active||!session)return
- if(!token&&!(args[0]==='hello'&&args[1]?.wipe))throw Error('Нет связи с сервером')
- busy=true
- try{await queue(...args)}finally{busy=false}
- sync()
+setInterval(()=>{
+ if(!active||document.hidden)return
+ if(state.out.length)drain()
+ if(Date.now()-feedTime>6500||pollFailures)sync()
+},2100)
+function takeReply(){
+ const ref=target
+ if(ref)replyTo(null)
+ return ref
+}
+async function send(kind,value='',mime='',fog=false,reply){
+ if(!active||!session)throw Error('Сначала подтвердите подключение к чату')
+ if(peerChanged||(!token&&!reconnect))throw Error('Обмен приостановлен')
+ const ref=reply===undefined&&['text','audio','video','photo','clip'].includes(kind)?takeReply():reply
+ try{
+  await writeLocal(()=>queue(kind,value,mime,fog,ref))
+ }catch(e){
+  if(ref&&!target&&messages.has(ref))replyTo(ref)
+  throw e
+ }
+ if(!token)unavailableStatus()
+ else drain()
 }
 // Native soft wrapping keeps the draft, caret, pasted text and undo stack intact.
 // Limit native wrapping by measuring the text in the unchanged system font.
@@ -1445,7 +1789,7 @@ $('draftBox').onclick=e=>{if(e.target===$('draftBox'))$('line').focus()}
 let draftWidth=0
 new ResizeObserver(([entry])=>{
  const w=entry.contentRect.width
- if(w!==draftWidth){draftWidth=w;fitDraft()}
+ if(w!==draftWidth){draftWidth=w;requestAnimationFrame(fitDraft)}
 }).observe($('draftBox'))
 $('line').oninput=()=>{typingUntil=$('line').value.trim()?Date.now()+4500:0;beat();$('send').hidden=!$('line').value.trim();$('mic').hidden=$('camera').hidden=!$('send').hidden;fitDraft()}
 $('compose').onsubmit=async e=>{
@@ -1460,7 +1804,7 @@ $('compose').onsubmit=async e=>{
   warn(err)
  }
 }
-let rec
+let rec,cancelCapture
 const release=stream=>stream?.getTracks().forEach(t=>t.stop())
 let exitMotion
 function trackRecording(e,finish){
@@ -1518,19 +1862,20 @@ function trackRecording(e,finish){
 function voiceBackup(){
  const context=new AudioContext(),frames=[]
  context.resume().catch(()=>{})
- let mic,processor
+ let mic,processor,ended=false
  return {
   attach(stream){
    if(context.state!=='running')context.resume().catch(()=>{})
    mic=context.createMediaStreamSource(stream)
    processor=context.createScriptProcessor(2048,1,1)
    processor.onaudioprocess=e=>{
-    if(frames.length*2048<context.sampleRate*61)frames.push(e.inputBuffer.getChannelData(0).slice())
+    if(!ended&&frames.length*2048<context.sampleRate*61)frames.push(e.inputBuffer.getChannelData(0).slice())
    }
    mic.connect(processor)
    // Output remains zero, so the microphone never echoes.
    processor.connect(context.destination)
   },
+  freeze(){ended=true},
   close(){
    if(processor)processor.onaudioprocess=null
    processor?.disconnect();mic?.disconnect();context.close().catch(()=>{})
@@ -1572,7 +1917,7 @@ async function record(video,press){
  let source,feed,output,recorder,tick,frame,canvas,ctx,closing=false,closed=false,front=true,discard=false,switching=false
  let detach=()=>{},returning=false
  const chunks=[]
- let stage,backup
+ let stage,backup,stopTimer,reply
  const pause=$('pauseRec'),torch=$('torch'),compose=$('compose'),ring=$('ring').querySelector('circle')
  let progress,pausedAt=0,pausedTime=0,started=0,readyTimer,cancelReady
  const size=540
@@ -1615,23 +1960,34 @@ async function record(video,press){
  }
  function cleanup(){
   if(closed)return
-  closed=true;closing=true;clearInterval(tick);cancelFrames();progress?.cancel()
+  closed=true;closing=true;clearTimeout(stopTimer);clearInterval(tick);cancelFrames();progress?.cancel()
   backup?.close();backup=null
   release(feed);release(output);release(source);preview.srcObject=null
   restoreComposer()
-  rec=false;beat();resumeRounds()
+  rec=false;cancelCapture=null;beat();resumeRounds()
  }
  function stop(cancel){
   if(closing)return
   closing=true;discard=cancel;clearInterval(tick);restoreComposer()
   flip.disabled=$('finish').disabled=$('cancel').disabled=true
-  if(video&&!cancel){paint();output.getVideoTracks()[0]?.requestFrame?.()}
+  backup?.freeze()
+  if(!cancel)reply=takeReply()
+  if(video&&!cancel)try{paint();output.getVideoTracks()[0]?.requestFrame?.()}catch{}
   if(cancel){
    chunks.length=0
    stage?.cancel()
    recorder.ondataavailable=recorder.onstop=recorder.onerror=null
-   try{if(recorder.state!=='inactive')recorder.stop()}finally{cleanup()}
-  }else if(recorder.state!=='inactive')recorder.stop()
+   try{if(recorder.state!=='inactive')recorder.stop()}catch{}finally{cleanup()}
+  }else{
+   // Some devices occasionally omit the terminal stop event. End capture
+   // even in this case, and never publish an interrupted or cancelled take.
+   stopTimer=setTimeout(()=>{
+    if(closed)return
+    if(!video||recorder.state==='inactive')recorder.onstop?.()
+    else recorder.onerror?.()
+   },3500)
+   try{if(recorder.state!=='inactive')recorder.stop()}catch{recorder.onerror?.()}
+  }
  }
  async function useCamera(stream,wantFront){
   if(closing){release(stream);return}
@@ -1698,7 +2054,7 @@ async function record(video,press){
   }finally{switching=false;if(!closing)flip.disabled=false}
  }
  try{
-  rec=true
+  rec=true;playEpoch++
   exitMotion?.cancel();exitMotion=null
   panel.classList.remove('leaving','swiped')
   if(press)detach=trackRecording(press,cancel=>{
@@ -1722,6 +2078,7 @@ async function record(video,press){
    if(closing)return
    if(recorder)stop(true);else cleanup()
   }
+  cancelCapture=abortRecording
   $('cancel').onpointerdown=e=>{
    if(e.button!==0)return
    e.preventDefault()
@@ -1766,28 +2123,39 @@ async function record(video,press){
    recorder=new MediaRecorder(output,opts)
   }
   if(video&&mediaReady&&token&&window.Worker)stage=stageRound()
-  recorder.ondataavailable=e=>{if(e.data.size){chunks.push(e.data);stage?.add(e.data)}}
-  recorder.onerror=()=>{stage?.cancel();discard=true;cleanup();warn('Запись прервалась. Попробуй ещё раз.')}
+  recorder.ondataavailable=e=>{if(!closed&&!discard&&e.data.size){chunks.push(e.data);stage?.add(e.data)}}
+  recorder.onerror=()=>{
+   if(closed)return
+   stage?.cancel();discard=true;cleanup()
+   if(reply&&!target)replyTo(reply)
+   warn('Запись прервалась. Попробуй ещё раз.')
+  }
   recorder.onstop=async()=>{
-   const publish=closing&&!discard&&!closed,voice=backup
+   if(closed)return
+   const publish=closing&&!discard,voice=backup
    cleanup()
-   if(!publish){stage?.cancel();return}
+   if(!publish){stage?.cancel();warn('Запись прервалась. Попробуй ещё раз.');return}
    try{
     let blob=new Blob(chunks,{type:chunks[0]?.type||recorder.mimeType})
     chunks.length=0
     if(!video&&voice){
      let usable=false
      if(blob.size&&blob.size<=8000000)try{
-      const decoded=await new OfflineAudioContext(1,1,16000).decodeAudioData(await blob.arrayBuffer())
-      usable=decoded.length>0
+      const decode=new OfflineAudioContext(1,1,16000).decodeAudioData(await blob.arrayBuffer())
+      const decoded=await Promise.race([decode,wait27(1800)])
+      usable=decoded?.length>0
      }catch{}
      if(!usable)blob=voice.wav()||blob
     }
     if(!blob.size)throw Error('Запись не получена. Удерживай кнопку чуть дольше.')
     if(blob.size>8000000)throw Error('Запись больше 8 МБ. Запиши покороче.')
-    if(stage)await stage.finish(blob,blob.type)
-    else await send(video?'video':'audio',b64(await blob.arrayBuffer()),blob.type)
-   }catch(e){stage?.cancel();warn(e)}
+    if(stage)await stage.finish(blob,blob.type,reply)
+    else await send(video?'video':'audio',b64(await blob.arrayBuffer()),blob.type,false,reply)
+   }catch(e){
+    stage?.cancel()
+    if(reply&&!target&&messages.has(reply))replyTo(reply)
+    warn(e)
+   }
   }
   const finish=$('finish')
   let sendPointer=null
@@ -1908,9 +2276,13 @@ for(const id of ['file','shoot','film']){
  if(!/^(image\/(jpeg|png|gif|webp|heic|heif|avif)|video\/(mp4|quicktime|webm|x-m4v))$/i.test(f.type))return warn('Выбери фото или видео в поддерживаемом формате')
  if(!f.size||f.size>8000000)return warn('Выбери файл до 8 МБ или укороти видео')
  $('attach').disabled=true
- const photo=f.type.startsWith('image/'),fog=photo&&takeFog()
- try{await send(photo?'photo':'clip',b64(await f.arrayBuffer()),f.type,fog)}
- catch(e){if(fog)setFog(true);warn(e)}finally{$('attach').disabled=false}
+ const photo=f.type.startsWith('image/'),fog=photo&&takeFog(),ref=takeReply()
+ try{await send(photo?'photo':'clip',b64(await f.arrayBuffer()),f.type,fog,ref)}
+ catch(e){
+  if(ref&&!target&&messages.has(ref))replyTo(ref)
+  if(fog)setFog(true)
+  warn(e)
+ }finally{$('attach').disabled=false}
  }
 }
 window.addEventListener('focus',()=>{setTimeout(()=>{if(!document.hidden)choosing=false},500)})
