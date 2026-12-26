@@ -42,7 +42,7 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 29')
+ updateNote('Приложение обновлено · версия 30')
  history.replaceState(null,'',location.pathname)
 }
 async function api(path,data={}){
@@ -247,7 +247,6 @@ async function login(saved){
    remembered=true
   }catch{warn('Не удалось сохранить автовход на устройстве. В следующий раз понадобится пароль.')}
  }
- $('entryStatus').textContent=remembered?'Автовход включён. Любой, кто разблокировал телефон, может открыть чат.':'Для входа нужен пароль.'
  if(state.session)session=Session.deserialise(identity,raw(state.session))
  applyFont(await get('messageSize').catch(()=>16))
  const history=[]
@@ -1827,9 +1826,10 @@ const chat=$('chat'),paper=$('paper'),wallFile=$('wallFile')
 let selected='mist',savedWall='mist',savedPhoto='',previewPhoto='',photoBytes
 function paintWall(mode){
  selected=mode
- chat.dataset.wall=mode
+ chat.dataset.wall=portrait.dataset.wall=mode
  const src=previewPhoto||savedPhoto
  const value=src?'url("'+src+'")':'none'
+ portrait.style.setProperty('--photo',value)
  chat.style.setProperty('--photo',value)
  paper.style.setProperty('--photo',value)
  for(const b of paper.querySelectorAll('[data-wall]'))b.setAttribute('aria-pressed',String(b.dataset.wall===mode))

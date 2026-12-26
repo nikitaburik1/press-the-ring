@@ -81,7 +81,7 @@ main:has(#gate:not([hidden])){height:auto;min-height:100dvh;overflow:visible}
 #remember{width:19px;height:19px;accent-color:#6145cf;margin:0;flex:none}
 .risk{font-size:13px;text-align:left;margin:0 0 15px 27px}
 #sessionMenu{box-sizing:border-box;border:0;border-radius:26px;padding:24px;color:inherit;width:min(90vw,360px);text-align:center}
-#sessionMenu h2{margin:0 0 10px;font-size:21px}
+#sessionMenu h2{margin:0 0 8px;font-size:16px;font-weight:600}
 #sessionMenu::backdrop{background:#1d123d66}
 #sessionMenu button{width:100%;margin:4px 0;font-size:15px}
 #forget{background:#fff0f3;color:#b11a43}
@@ -100,9 +100,9 @@ main:has(#gate:not([hidden])){height:auto;min-height:100dvh;overflow:visible}
 :root{--accent:#fafafa;--ink:#19191c;--mist:radial-gradient(ellipse at 2% 36%,#ffffff30,transparent 48%),radial-gradient(ellipse at 95% 78%,#ffffff26,transparent 49%),linear-gradient(142deg,#252529,#626267 40%,#39393e 72%,#151519);--leaves:url(./leaves.webp)}
 body{color:white;background:#19191b}
 main{background:#242428}
-#chat{background:var(--mist)}
-#gate,#chat[data-wall=leaves]{background:linear-gradient(#0002,#0002),var(--leaves) center/cover,#444;background-blend-mode:normal,luminosity}
-#chat[data-wall=photo]{background:linear-gradient(#0006,#0006),var(--photo) center/cover}
+#chat,#portrait[data-wall=mist]{background:var(--mist)}
+#gate,#chat[data-wall=leaves],#portrait[data-wall=leaves]{background:linear-gradient(#0002,#0002),var(--leaves) center/cover,#444;background-blend-mode:normal,luminosity}
+#chat[data-wall=photo],#portrait[data-wall=photo]{background:linear-gradient(#0006,#0006),var(--photo) center/cover}
 #entryPanel,#compose,#pair,.msg,#paper,#sessionMenu,#actions,#options,#answer{
  border:0;color:white;background:transparent;box-shadow:none;-webkit-backdrop-filter:blur(9px) brightness(.77);backdrop-filter:blur(9px) brightness(.77)}
 #entryPanel,#pair,#compose,#options,#answer{position:relative}
@@ -382,8 +382,7 @@ dialog.fadeSheet,#fontSheet.fadeSheet,#options.fadeSheet{animation:menuOut .17s 
 dialog.fadeSheet::backdrop{animation:fadeOut .17s forwards}
 #options.fadeSheet>*{pointer-events:none}
 #portrait{
- background:linear-gradient(155deg,#19132759,#17161d70),var(--leaves) center/cover,#444;
- background-blend-mode:normal,luminosity;color:white;
+ color:white;
  padding:calc(env(safe-area-inset-top) + 14px) 18px calc(env(safe-area-inset-bottom) + 22px);
  align-items:center;gap:14px;min-height:0
 }
