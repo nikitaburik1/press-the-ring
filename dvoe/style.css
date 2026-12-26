@@ -446,7 +446,6 @@ dialog.fadeSheet::backdrop{animation:fadeOut .17s forwards}
  background-size:21px 17px,31px 29px}
 #stream .mist .condensation{position:absolute;inset:0;padding:8px 13px;pointer-events:none;filter:blur(8px)}
 #stream .mediaMessage .mist .condensation{padding:0;filter:blur(22px);transform:scale(1.13)}
-#stream .fogged>svg{position:absolute;pointer-events:none}
 #stream .fogged>small{position:relative;z-index:3;pointer-events:none}
 #stream .mediaMessage.fogged>small{position:absolute}
 #stream .fogged>.heart{z-index:3}

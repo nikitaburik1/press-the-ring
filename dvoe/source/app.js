@@ -42,7 +42,7 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 34')
+ updateNote('Приложение обновлено · версия 35')
  history.replaceState(null,'',location.pathname)
 }
 // The relay token is short-lived. A 401 must not tear down the page, a draft
@@ -330,6 +330,8 @@ async function login(saved){
  }
  peer={name:state.peerName||'Собеседник'}
  for(const m of history.sort((a,b)=>a.time-b.time)){
+  // A partial wipe saved by a previous version is already a first swipe.
+  if(m.fog&&state.wipes?.[m.id]?.points?.length>=2)state.wipes[m.id]={done:true}
   messages.set(m.id,m);older.push(m.id)
   if(m.expiry)expiring.add(m.id)
   if(m.file&&!m.mine&&!allKeys.has('film'+m.id))m.needsFilm=true
@@ -824,29 +826,22 @@ function takeFog(){
 // Cancelling pointerdown on WebKit can suppress the click entirely.
 drop.onmousedown=e=>e.preventDefault()
 drop.onclick=()=>setFog(drop.getAttribute('aria-pressed')!=='true')
-// Snapshots use bubble-relative coordinates. Coalesce movement while the
-// encrypted queue is busy, and always include the last stroke on release.
+// One encrypted receipt per message. Only the recipient can clear its cover.
+// v33–34 can also send intermediate strokes, which count as the first wipe.
 function acceptWipe(w,remote){
  const m=messages.get(w?.id)
- if(!m?.sharedMist||!m.fog||m.mine!==remote||!['photo','text'].includes(m.kind))return false
- if(typeof w.done!=='boolean'||!Array.isArray(w.points)||w.points.length>256||
-    !w.points.every(p=>Array.isArray(p)&&p.length===3&&p.every(v=>Number.isInteger(v)&&v>=0&&v<=1000)&&p[2]<=1))return false
- const old=state.wipes?.[m.id]
- const seq=Number.isSafeInteger(w.seq)&&w.seq>=w.points.length?w.seq:w.points.length
- if(old?.done||(!w.done&&seq<=(old?.seq||old?.points?.length||0)))return false
- const box=Array.isArray(w.box)&&w.box.length===2&&w.box.every(n=>Number.isInteger(n)&&n>0&&n<=100000)?w.box:null
+ if(!m?.fog||m.mine!==remote||(remote&&!m.sharedMist)||!['text','photo'].includes(m.kind))return false
+ if(w.done!==true&&!(remote&&w.done===false&&Array.isArray(w.points)&&w.points.length>=2))return false
+ if(state.wipes?.[m.id]?.done)return false
  state.wipes??={}
- state.wipes[m.id]=w.done?{done:true}:{points:w.points,seq,box}
- if(remote)$(m.id)?.followMist?.({...w,box})
- if(w.done)updateQuotes(m.id)
+ state.wipes[m.id]={done:true}
+ if(remote)$(m.id)?.openMist?.()
+ updateQuotes(m.id)
  return true
 }
 function mist(el,m){
- // The original stays sharp. Two complementary masks expose it only
- // inside the wiped area. The fog samples a copy, never the wallpaper.
  const cover=node('div','mist'),original=node('div','underMist')
  cover.setAttribute('aria-label',m.mine?'Туман может стереть только собеседник':'Проведи пальцем, чтобы стереть туман')
- if(!m.mine){cover.tabIndex=0;cover.setAttribute('role','button')}
  const detail=el.querySelector(':scope > small')
  while(el.firstChild!==detail)original.append(el.firstChild)
  original.inert=true
@@ -858,181 +853,102 @@ function mist(el,m){
  cover.append(frost)
  el.classList.add('fogged')
  el.append(cover)
- let last,done=false,defs,trails,frame
- function svg(tag,attrs){
-  const n=document.createElementNS('http://www.w3.org/2000/svg',tag)
-  for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v)
-  return n
+ const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
+ let pointer,start,spot,frame=0,opened=false,finishing=false
+ function detach(){
+  cancelAnimationFrame(frame)
+  pointer=null
+  delete el.unmist;delete el.openMist
  }
- function startMask(){
-  const id='wipe-'+crypto.randomUUID()
-  defs=svg('svg',{width:0,height:0,'aria-hidden':true})
-  trails=[original,cover].map((layer,i)=>{
-   const key=id+'-'+i
-   const mask=svg('mask',{id:key,'mask-type':'luminance',x:0,y:0,width:1,height:1,maskUnits:'objectBoundingBox',maskContentUnits:'userSpaceOnUse'})
-   const trail=svg('path',{stroke:i?'black':'white','stroke-width':44,'stroke-linecap':'round','stroke-linejoin':'round',fill:'none'})
-   if(i)mask.append(svg('rect',{width:cover.offsetWidth+1,height:cover.offsetHeight+1,fill:'white'}))
-   mask.append(trail);defs.append(mask)
-   layer.style.webkitMaskImage=layer.style.maskImage='url(#'+key+')'
-   return trail
-  })
-  el.append(defs)
+ el.unmist=detach
+ function finish(){
+  if(!el.unmist)return
+  detach()
+  cover.remove()
+  original.replaceWith(...original.childNodes)
+  el.classList.remove('fogged')
+ }
+ // The sender never gets a drawing handler. An incoming receipt fades the
+ // whole cover in one step, even if this message is currently off screen.
+ function fade(){
+  if(finishing)return
+  finishing=true
   original.style.visibility='visible'
+  if(reduced||document.hidden||!el.getClientRects().length)return finish()
+  cover.animate([{opacity:1},{opacity:0}],{duration:225,easing:'ease-out',fill:'forwards'}).finished.then(finish,finish)
  }
- function clear(){
-  if(done)return
-  done=true
-  original.style.maskImage=original.style.webkitMaskImage=''
-  original.style.visibility='visible'
-  cover.animate([{opacity:1},{opacity:0}],{duration:280,fill:'forwards'}).onfinish=()=>{
-   cover.remove();defs?.remove();original.replaceWith(...original.childNodes);el.classList.remove('fogged');delete el.unmist;delete el.followMist
-  }
+ if(m.mine){el.openMist=fade;return}
+ cover.tabIndex=0;cover.setAttribute('role','button')
+ function remember(){
+  if(opened)return
+  opened=true
+  // Empty points retain compatibility without transmitting any gestures.
+  const wipe={id:m.id,done:true,points:[]}
+  if(m.sharedMist)send('hello',{wipe}).catch(warn)
+  else writeLocal(()=>{if(acceptWipe(wipe,false))return commit()}).catch(warn)
  }
- const saved=state.wipes?.[m.id]
- const points=saved?.points?.slice()||[]
- let seq=saved?.seq||points.length,box=saved?.box
- function brush(w,h){return Math.min(44,.62*Math.min(w,h))}
- // Count distinct patches of glass. Moving back over a cleared strip should
- // not open a photo. Recompute from the stored trail after a reload, too.
- function cleared(){
-  const [w,h]=box,radius2=(brush(w,h)/2)**2
-  const grid=32
-  let hits=0
-  for(let i=0;i<grid;i++)for(let j=0;j<grid;j++){
-   const x=(i+.5)*w/grid,y=(j+.5)*h/grid
-   for(let k=1;k<points.length;k++){
-    const [ex,ey,start]=points[k]
-    if(start)continue
-    const a=points[k-1],px=a[0]*w/1000,py=a[1]*h/1000
-    const dx=ex*w/1000-px,dy=ey*h/1000-py
-    const t=Math.max(0,Math.min(1,((x-px)*dx+(y-py)*dy)/(dx*dx+dy*dy||1)))
-    if((x-px-t*dx)**2+(y-py-t*dy)**2<=radius2){hits++;break}
-   }
-  }
-  return hits/(grid*grid)
- }
- let shown=points.length,finishAfter=false,travelStart=true,queued=false,timer,changed=false
+ // Both masks are local CSS gradients. They paint in the same frame and
+ // never sample the wallpaper or require an SVG resource repaint in Safari.
  function draw(){
-  if(done||!el.isConnected||!shown||!cover.clientWidth||!cover.clientHeight)return
-  if(!trails)startMask()
-  const [w,h]=box||[cover.clientWidth,cover.clientHeight]
-  const sx=w/1000,sy=h/1000
-  for(const trail of trails){
-   trail.setAttribute('stroke-width',box?brush(w,h):44)
-   trail.setAttribute('transform','scale('+cover.clientWidth/w+' '+cover.clientHeight/h+')')
-  }
-  let d=''
-  for(let i=0;i<shown;i++){
-   let [x,y,start]=points[i]
-   if(!start&&i&&shown-i<1){
-    const [px,py]=points[i-1]
-    x=px+(x-px)*(shown-i);y=py+(y-py)*(shown-i)
-   }
-   d+=(start||!i?'M':'L')+Math.round(x*sx)+' '+Math.round(y*sy)
-  }
-  for(const trail of trails)trail.setAttribute('d',d)
- }
- const resize=new ResizeObserver(()=>{
-  const rect=defs?.querySelector('rect')
-  if(rect){
-   rect.setAttribute('width',cover.offsetWidth+1)
-   rect.setAttribute('height',cover.offsetHeight+1)
-  }
-  draw()
- })
- resize.observe(cover)
- el.unmist=()=>{done=true;cancelAnimationFrame(frame);clearTimeout(timer);resize.disconnect()}
- function reveal(){
-  resize.disconnect();cancelAnimationFrame(frame);clear()
- }
- if(m.mine){
-  // Outgoing covers have no local reveal handlers, including keyboard.
-  el.followMist=w=>{
-   box=state.wipes[m.id]?.box||box||w.box
-   points.splice(0,points.length,...w.points)
-   finishAfter=w.done
-   if(frame)return
-   const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
-   let first
-   const from=Math.min(shown,points.length)
-   function play(now){
-    if(done||!el.isConnected)return
-    first??=now
-    const t=reduced?1:Math.min(1,(now-first)/Math.min(320,Math.max(90,(points.length-from)*13)))
-    shown=Math.min(points.length,from+(points.length-from)*t)
-    draw()
-    if(t<1)frame=requestAnimationFrame(play)
-    else{frame=0;if(finishAfter)reveal()}
-   }
-   frame=requestAnimationFrame(play)
-  }
-  return
- }
- async function flush(){
-  clearTimeout(timer);timer=null
-  if(!changed||queued||!m.sharedMist||!messages.has(m.id))return
-  changed=false;queued=true
-  try{await send('hello',{wipe:{id:m.id,points:points.slice(),seq,box,done}})}
-  catch(e){warn(e)}
-  finally{queued=false;if(changed)flush()}
+  frame=0
+  const {x,y,r}=spot
+  const gradient='radial-gradient(circle at '+x+'px '+y+'px,'
+  const inner=Math.max(0,r-7)+'px,',outer=(r+7)+'px)'
+  original.style.webkitMaskImage=original.style.maskImage=gradient+'black '+inner+'transparent '+outer
+  cover.style.webkitMaskImage=cover.style.maskImage=gradient+'transparent '+inner+'black '+outer
+  original.style.visibility='visible'
  }
  function complete(){
-  if(done)return
-  reveal();changed=true;flush()
+  if(finishing||!opened)return
+  finishing=true
+  cancelAnimationFrame(frame)
+  if(reduced||document.hidden)return finish()
+  const {x,y,r}=spot
+  const limit=Math.hypot(Math.max(x,start.w-x),Math.max(y,start.h-y))+12
+  const begin=performance.now()
+  function open(now){
+   const t=Math.min(1,Math.max(0,(now-begin)/285))
+   spot.r=r+(limit-r)*(1-(1-t)**2)
+   draw()
+   if(t<1)frame=requestAnimationFrame(open)
+   else finish()
+  }
+  frame=requestAnimationFrame(open)
  }
- cover.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();complete()}}
+ function move(e){
+  if(e.pointerId!==pointer||finishing)return
+  const dx=e.clientX-start.clientX,dy=e.clientY-start.clientY
+  if(!opened&&Math.hypot(dx,dy)<5)return
+  const x=Math.max(0,Math.min(start.w,start.x+dx)),y=Math.max(0,Math.min(start.h,start.y+dy))
+  // Expand the clear spot towards the finger without covering an already
+  // clear area. Use a single pair of masks regardless of stroke length.
+  const d=Math.hypot(x-spot.x,y-spot.y)
+  if(d>0){
+   const grow=Math.max(0,(d+23-spot.r)/2)
+   spot.x+=(x-spot.x)*grow/d;spot.y+=(y-spot.y)*grow/d;spot.r+=grow
+  }
+  if(!opened){draw();remember()}
+  else if(!frame)frame=requestAnimationFrame(draw)
+ }
  cover.onpointerdown=e=>{
   e.stopPropagation()
-  if(!e.isPrimary||done)return
-  cover.setPointerCapture(e.pointerId);last=[e.clientX,e.clientY];travelStart=true
+  if(!e.isPrimary||e.button!==0||pointer!=null||finishing)return
+  const rect=cover.getBoundingClientRect()
+  pointer=e.pointerId
+  start={clientX:e.clientX,clientY:e.clientY,x:e.clientX-rect.left,y:e.clientY-rect.top,w:rect.width,h:rect.height}
+  spot={x:start.x,y:start.y,r:23}
+  try{cover.setPointerCapture(pointer)}catch{}
  }
- cover.onpointermove=e=>{
+ cover.onpointermove=e=>{e.stopPropagation();move(e)}
+ cover.onpointerup=cover.onpointercancel=cover.onlostpointercapture=e=>{
   e.stopPropagation()
-  if(!last||!e.isPrimary||done)return
-  const x=e.clientX,y=e.clientY,d=Math.hypot(x-last[0],y-last[1])
-  if(d<3)return
-  const r=cover.getBoundingClientRect()
-  const norm=v=>Math.max(0,Math.min(1000,Math.round(v*1000)))
-  box??=[cover.clientWidth,cover.clientHeight]
-  function add(x,y,move){
-   const p=[norm((x-r.left)/r.width),norm((y-r.top)/r.height),move]
-   const b=points.at(-1),a=points.at(-2)
-   if(b&&p[0]===b[0]&&p[1]===b[1]&&!move)return
-   // Keep the ends of straight strokes, not every pointer event.
-   if(!move&&a&&!b[2]){
-    const dx=(p[0]-a[0])*box[0]/1000,dy=(p[1]-a[1])*box[1]/1000
-    const u=(b[0]-a[0])*box[0]/1000,v=(b[1]-a[1])*box[1]/1000
-    const len=Math.hypot(dx,dy),dot=u*dx+v*dy
-    if(dot>0&&dot<len*len&&Math.abs(u*dy-v*dx)<len*1.25)points.pop()
-   }
-   points.push(p);seq++
-  }
-  if(travelStart){add(last[0],last[1],1);travelStart=false}
-  add(x,y,0);shown=points.length
-  if(!frame)frame=requestAnimationFrame(()=>{frame=0;draw()})
-  last=[x,y];changed=true
-  // A full packet is not the same as a fully cleared message. Decimate
-  // the densest stroke interiors while keeping separate strokes separate.
-  if(points.length>=254){
-   for(let i=points.length-2;i>0&&points.length>185;i-=2){
-    if(!points[i][2]&&!points[i+1][2])points.splice(i,1)
-   }
-   // Bound many tiny strokes without drawing a line between two gestures.
-   while(points.length>250){
-    points.shift()
-    points[0]=[points[0][0],points[0][1],1]
-   }
-   shown=points.length
-  }
-  if(!timer)timer=setTimeout(flush,150)
+  if(e.pointerId!==pointer)return
+  if(e.type==='pointerup')move(e)
+  pointer=null
+  complete()
  }
- cover.onpointercancel=cover.onpointerup=e=>{
-  e.stopPropagation()
-  if(!last||!e.isPrimary)return
-  if(e.type==='pointerup')cover.onpointermove(e)
-  last=null
-  if(!done&&box&&points.length>=2&&cleared()>=.72)complete()
-  else flush()
+ cover.onkeydown=e=>{
+  if(!opened&&(e.key==='Enter'||e.key===' ')){e.preventDefault();remember();fade()}
  }
  cover.oncontextmenu=e=>{e.preventDefault();e.stopPropagation()}
 }
