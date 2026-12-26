@@ -424,3 +424,31 @@ dialog.fadeSheet::backdrop{animation:fadeOut .17s forwards}
  #portrait .profileGlass #cardName{font-size:17px;margin-top:6px}
  .profileGlass:has(#accountControls[hidden]){display:block;width:260px}
 }
+
+/* Wallpaper, scrolling conversation, floating controls, then modal top layer. */
+#chat{position:relative;isolation:isolate;overflow:hidden}
+#chat:has(#stream:not([hidden])) header{position:absolute;inset:0 0 auto;margin:0;z-index:2}
+#chat #stream{position:absolute;inset:0;z-index:0;overflow-anchor:none;
+ padding:calc(var(--above,66px) + 12px) 18px calc(var(--below,66px) + 20px);
+ scroll-padding-block:calc(var(--above,66px) + 8px) calc(var(--below,66px) + 8px)}
+#chat #pinned{position:absolute;top:var(--headerH,66px);left:10px;right:10px;z-index:2}
+#chat #bar{position:absolute;z-index:3;left:10px;right:10px;bottom:max(8px,env(safe-area-inset-bottom))}
+#chat.keyOpen #bar{bottom:0}
+#chat header,#chat #compose{-webkit-backdrop-filter:blur(15px) brightness(.78);backdrop-filter:blur(15px) brightness(.78)}
+#chat #compose{background:#0001}
+#chat header{background:#0002}
+#chat #stream .msg.fogged{background:#0003;backdrop-filter:none;-webkit-backdrop-filter:none}
+#stream .fogged .underMist{visibility:hidden;margin:-8px -13px 0;padding:8px 13px 0}
+#stream .fogged.mediaMessage .underMist{margin:0;padding:0}
+#stream .fogged.mediaMessage .attachment{width:auto;height:auto;max-width:min(74vw,365px);max-height:49dvh;border-radius:17px}
+#stream .msg .mist{display:grid;place-items:center;overflow:hidden;
+ background-image:radial-gradient(circle at 30% 45%,#fff4 .55px,transparent 1px),radial-gradient(circle at 70% 20%,#fff3 .5px,transparent 1px);
+ background-size:21px 17px,31px 29px}
+#stream .mist .condensation{position:absolute;inset:0;padding:8px 13px;pointer-events:none;filter:blur(8px)}
+#stream .mediaMessage .mist .condensation{padding:0;filter:blur(22px);transform:scale(1.13)}
+#stream .mist svg{position:absolute;inset:0;margin:auto;height:20px;width:20px;fill:none;stroke:#fffe;stroke-width:1.55;stroke-linecap:round;pointer-events:none;transition:opacity .15s}
+#stream .fogged>svg{position:absolute;pointer-events:none}
+#stream .fogged>small{position:relative;z-index:3;pointer-events:none}
+#stream .mediaMessage.fogged>small{position:absolute}
+#stream .fogged>.heart{z-index:3}
+#stream .fogged .quote{padding:3px 7px;line-height:1.13;font-size:max(11px,calc(var(--chatSize,16px)*.75));margin:0 0 3px}

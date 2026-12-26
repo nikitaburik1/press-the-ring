@@ -42,7 +42,7 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 30')
+ updateNote('Приложение обновлено · версия 31')
  history.replaceState(null,'',location.pathname)
 }
 async function api(path,data={}){
@@ -432,7 +432,8 @@ async function jump(id){
  const el=$(id)
  if(!el)return
  const s=$('stream')
- const dest=s.scrollTop+el.getBoundingClientRect().top-s.getBoundingClientRect().top-(s.clientHeight-el.offsetHeight)/2
+ const area=readingArea()
+ const dest=s.scrollTop+el.getBoundingClientRect().top-area.top-Math.max(0,(area.bottom-area.top-el.offsetHeight)/2)
  const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
  s.scrollTo({top:dest,behavior:reduced?'instant':'smooth'})
  setTimeout(()=>{
@@ -504,7 +505,7 @@ const observer=new IntersectionObserver(items=>{
 function expandRound(el,v){
  const before=v.getBoundingClientRect()
  el.classList.add('watching')
- const stream=$('stream'),area=stream.getBoundingClientRect(),after=v.getBoundingClientRect()
+ const stream=$('stream'),area=readingArea(),after=v.getBoundingClientRect()
  const shift=after.bottom>area.bottom?after.bottom-area.bottom+8:after.top<area.top?after.top-area.top-8:0
  const top=stream.scrollTop
  if(shift)stream.scrollTop+=shift
@@ -750,50 +751,62 @@ function takeFog(){
 drop.onpointerdown=e=>e.preventDefault()
 drop.onclick=()=>setFog(drop.getAttribute('aria-pressed')!=='true')
 function mist(el){
- const cover=node('canvas','mist')
- const pic=el.querySelector('img')
- const ctx=cover.getContext('2d')
+ // The original stays sharp. Two complementary masks expose it only
+ // inside the wiped area. The fog samples a copy, never the wallpaper.
+ const cover=node('div','mist'),original=node('div','underMist')
  cover.setAttribute('aria-label','Проведи пальцем, чтобы стереть туман')
  cover.tabIndex=0;cover.setAttribute('role','button')
+ const glyph=$('fog').querySelector('svg').cloneNode(true)
+ glyph.setAttribute('aria-hidden','true')
+ const detail=el.querySelector(':scope > small')
+ while(el.firstChild!==detail)original.append(el.firstChild)
+ original.inert=true
+ el.prepend(original)
+ const frost=original.cloneNode(true)
+ frost.className='condensation'
+ frost.setAttribute('aria-hidden','true')
+ for(const n of frost.querySelectorAll('button,a'))n.replaceWith(node('span','',n.textContent))
+ cover.append(frost,glyph)
+ el.classList.add('fogged')
  el.append(cover)
- let last,travel=0,done=false
- function paintFog(){
-  if(!el.isConnected||travel||done)return
-  const w=cover.width=el.clientWidth,h=cover.height=Math.min(el.clientHeight,4096)
-  if(!w||!h)return
-  ctx.fillStyle='#484657';ctx.fillRect(0,0,w,h)
-  // Downsample before enlarging to soften the image even on mobile Safari.
-  const tiny=document.createElement('canvas'),g=tiny.getContext('2d')
-  tiny.width=Math.ceil(w/22);tiny.height=Math.ceil(h/22)
-  if(pic?.naturalWidth)g.drawImage(pic,0,0,tiny.width,tiny.height)
-  else{
-   g.fillStyle='#dddbea55'
-   for(let i=0;i<tiny.height;i++)g.fillRect(0,i,i===tiny.height-1?tiny.width*.6:tiny.width,.55)
-  }
-  ctx.globalAlpha=.52;ctx.drawImage(tiny,0,0,w,h);ctx.globalAlpha=1
-  const tint=ctx.createLinearGradient(0,0,w,h)
-  tint.addColorStop(0,'#e5f4ff99');tint.addColorStop(.55,'#eedfff52');tint.addColorStop(1,'#b1ceef80')
-  ctx.fillStyle=tint;ctx.fillRect(0,0,w,h)
-  for(let i=0;i<w*h/185;i++){
-   const x=Math.random()*w,y=Math.random()*h,r=.4+Math.random()**4*2.7
-   ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle='#ffffff38';ctx.fill()
-   ctx.beginPath();ctx.arc(x,y,r,3.8,5.4);ctx.strokeStyle='#ffffff95';ctx.stroke()
-  }
+ let last,travel=0,done=false,defs,trails,path='',frame
+ function svg(tag,attrs){
+  const n=document.createElementNS('http://www.w3.org/2000/svg',tag)
+  for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v)
+  return n
  }
- const observer=new ResizeObserver(paintFog)
- observer.observe(el);el.unmist=()=>observer.disconnect()
- pic?.addEventListener('load',paintFog,{once:true})
- paintFog()
+ function startMask(){
+  const id='wipe-'+crypto.randomUUID()
+  defs=svg('svg',{width:0,height:0,'aria-hidden':true})
+  trails=[original,cover].map((layer,i)=>{
+   const key=id+'-'+i
+   const mask=svg('mask',{id:key,'mask-type':'luminance',x:0,y:0,width:1,height:1,maskUnits:'objectBoundingBox',maskContentUnits:'userSpaceOnUse'})
+   const trail=svg('path',{stroke:i?'black':'white','stroke-width':44,'stroke-linecap':'round','stroke-linejoin':'round',fill:'none'})
+   if(i)mask.append(svg('rect',{width:Math.ceil(cover.offsetWidth)+1,height:Math.ceil(cover.offsetHeight)+1,fill:'white'}))
+   mask.append(trail);defs.append(mask)
+   layer.style.webkitMaskImage=layer.style.maskImage='url(#'+key+')'
+   return trail
+  })
+  el.append(defs)
+  original.style.visibility='visible'
+ }
  function clear(){
   if(done)return
-  done=true;observer.disconnect()
-  cover.animate([{opacity:1},{opacity:0}],{duration:320,fill:'forwards'}).onfinish=()=>cover.remove()
+  done=true
+  original.style.maskImage=original.style.webkitMaskImage=''
+  original.style.visibility='visible'
+  cover.animate([{opacity:1},{opacity:0}],{duration:280,fill:'forwards'}).onfinish=()=>{
+   cover.remove();defs?.remove();original.replaceWith(...original.childNodes);el.classList.remove('fogged');delete el.unmist
+  }
  }
- cover.onkeydown=e=>{if(['Enter',' '].includes(e.key))clear()}
+ el.unmist=()=>{done=true;cancelAnimationFrame(frame)}
+ cover.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();clear()}}
  cover.onpointerdown=e=>{
   e.stopPropagation()
   if(!e.isPrimary||done)return
   cover.setPointerCapture(e.pointerId);last=[e.clientX,e.clientY]
+  const r=cover.getBoundingClientRect()
+  path+='M'+Math.round(last[0]-r.left)+' '+Math.round(last[1]-r.top)
  }
  cover.onpointermove=e=>{
   e.stopPropagation()
@@ -801,11 +814,14 @@ function mist(el){
   const x=e.clientX,y=e.clientY,d=Math.hypot(x-last[0],y-last[1])
   if(d<2)return
   const r=cover.getBoundingClientRect()
-  ctx.save();ctx.scale(cover.width/r.width,cover.height/r.height)
-  ctx.globalCompositeOperation='destination-out'
-  ctx.beginPath();ctx.moveTo(last[0]-r.left,last[1]-r.top);ctx.lineTo(x-r.left,y-r.top)
-  ctx.lineCap='round';ctx.strokeStyle='#000';ctx.lineWidth=44
-  ctx.shadowColor='#000';ctx.shadowBlur=10;ctx.stroke();ctx.restore()
+  path+='L'+Math.round(x-r.left)+' '+Math.round(y-r.top)
+  if(!frame)frame=requestAnimationFrame(()=>{
+   frame=0
+   if(!el.isConnected||done)return
+   if(!trails)startMask()
+   for(const trail of trails)trail.setAttribute('d',path)
+   glyph.style.opacity=0
+  })
   last=[x,y];travel+=d
   if(travel>=Math.max(28,Math.min(240,r.width*.65+r.height*.22)))clear()
  }
@@ -1118,9 +1134,45 @@ function show(m,prepend=false){
  arrow.innerHTML='<svg viewBox="0 0 24 24"><path d="M10 5 3 12l7 7v-4q8-1 11 4-1-10-11-10z"/></svg>'
  el.append(detail,heart,arrow);if(prepend)s.prepend(el);else s.append(el);drawHeart(m.id);gestures(el,m,single)
  if(m.fog&&!m.mine&&['text','photo'].includes(m.kind))mist(el)
+ if(m.kind==='photo'||m.kind==='clip'){
+  const attachment=el.querySelector('.attachment')
+  const initial=el.offsetHeight
+  attachment.addEventListener(m.kind==='photo'?'load':'loadedmetadata',()=>{
+   if(!el.isConnected||s.hidden)return
+   const growth=el.offsetHeight-initial
+   if(growth<=0)return
+   if(s.scrollHeight-s.scrollTop-s.clientHeight-growth<24)bottom()
+   else if(el.getBoundingClientRect().top+initial<readingArea().top)s.scrollTop+=growth
+  },{once:true})
+ }
  for(const q of s.querySelectorAll('button.quote:disabled'))if(q.dataset.ref===m.id)quote(q,m.id)
  if(stick)bottom()
 }
+// The scroller spans the viewport. Only its first and last items need clearance.
+const chatStream=$('stream'),chatHeader=document.querySelector('#chat header'),composerBar=$('bar'),pinBar=$('pinned')
+let topInset=0,lowerInset=0
+function readingArea(){
+ const r=chatStream.getBoundingClientRect()
+ return {top:r.top+topInset,bottom:r.bottom-lowerInset}
+}
+function atEnd(){
+ return chatStream.scrollHeight-chatStream.clientHeight-chatStream.scrollTop<24
+}
+function syncInsets(){
+ if(!chatStream.clientHeight)return
+ const head=chatHeader.offsetHeight,top=head+(pinBar.hidden?0:pinBar.offsetHeight+4)
+ const lower=composerBar.hidden?0:Math.round(chatStream.getBoundingClientRect().bottom-composerBar.getBoundingClientRect().top)
+ const stick=atEnd(),y=chatStream.scrollTop,shift=top-topInset
+ chatHeader.parentElement.style.setProperty('--headerH',head+'px')
+ if(top===topInset&&lower===lowerInset)return
+ topInset=top;lowerInset=lower
+ chatStream.style.setProperty('--above',top+'px')
+ chatStream.style.setProperty('--below',lower+'px')
+ if(stick)bottom()
+ else if(y>0)chatStream.scrollTop=y+shift
+}
+const layoutObserver=new ResizeObserver(syncInsets)
+for(const element of [chatHeader,composerBar,pinBar,chatStream])layoutObserver.observe(element)
 function bottom(){const s=$('stream');s.scrollTop=s.scrollHeight}
 setInterval(()=>{
  for(const [id,m] of messages){
@@ -1713,9 +1765,12 @@ function fitKeyboard(){
  const v=window.visualViewport
  if(!v||v.scale!==1)return
  const open=active&&innerHeight-v.height>100&&document.activeElement===$('line')
+ const wasAtEnd=atEnd()
  $('chat').classList.toggle('keyOpen',open)
  $('chat').style.height=open?v.height+'px':''
  $('chat').style.transform=open?'translateY('+v.offsetTop+'px)':''
+ syncInsets()
+ if(wasAtEnd)bottom()
 }
 window.visualViewport?.addEventListener('scroll',fitKeyboard)
 $('line').addEventListener('focus',fitKeyboard)
