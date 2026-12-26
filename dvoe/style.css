@@ -369,3 +369,59 @@ main:has(#paper[open]) #portrait{visibility:hidden}
 #fontRange::-moz-range-thumb{width:30px;height:23px;background:white;border-radius:15px}
 #fontSheet #fontReset{width:100%;font-size:14px;color:#ded2ff;font-weight:500}
 .circleMessage.transferring::before{content:'';position:absolute;inset:calc(50% - 13px) auto auto calc(50% - 13px);width:22px;height:22px;border:2px solid #ffffff44;border-top-color:white;border-radius:50%;pointer-events:none;animation:refreshSpin 1s linear infinite}
+
+/* both 29 — account card */
+#auth .credential{margin:0 0 12px}
+#auth .credential input{margin:0}
+#auth .remember{margin-top:16px}
+#attachShade{display:none;position:fixed;inset:0;z-index:10;touch-action:manipulation}
+#attachShade:has(+#options:not([hidden])){display:block}
+#options{z-index:11}
+#options:not([hidden]){animation:menuIn .18s ease-out}
+dialog.fadeSheet,#fontSheet.fadeSheet,#options.fadeSheet{animation:menuOut .17s ease-in forwards}
+dialog.fadeSheet::backdrop{animation:fadeOut .17s forwards}
+#options.fadeSheet>*{pointer-events:none}
+#portrait{
+ background:linear-gradient(155deg,#19132759,#17161d70),var(--leaves) center/cover,#444;
+ background-blend-mode:normal,luminosity;color:white;
+ padding:calc(env(safe-area-inset-top) + 14px) 18px calc(env(safe-area-inset-bottom) + 22px);
+ align-items:center;gap:14px;min-height:0
+}
+#portrait::before,#portrait::after{content:none}
+#portrait .pNav{width:min(100%,480px);margin:0}
+#portrait .pNav button,#portrait #dock{color:white;background:linear-gradient(115deg,#ece2ff34,#cfdeff13),#16141e55;box-shadow:inset 0 1px 1px #fff5,inset 0 -1px 1px #dce8ff29,0 6px 22px #0001}
+.profileGlass{
+ --diameter:min(55vw,28dvh,224px);
+ width:min(100%,372px);margin:auto 0;position:relative;text-align:center;
+ padding:clamp(18px,4dvh,36px) 20px 22px;border-radius:38px;
+ background:radial-gradient(ellipse at 4% 0%,#ffdfef30,transparent 58%),radial-gradient(ellipse at 98% 90%,#bbdcff26,transparent 52%),#16151d51;
+ background-color:color-mix(in srgb,var(--tone) 12%,#11111b60);transition:background-color .6s;
+ box-shadow:inset 1px 1px 2px #fff5,inset -1px -1px 2px #daf2ff33,0 16px 48px #08071824;
+ backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)
+}
+#portrait .stage{width:var(--diameter);height:var(--diameter);margin:0 auto;transition:height .41s cubic-bezier(.22,.75,.18,1)}
+#portrait #portraitPhoto{height:var(--diameter);border-radius:50%;font-size:calc(var(--diameter)*.43)}
+#portrait #portraitPhoto::after{background:none}
+#portrait.compact .stage{height:calc(var(--diameter)*.45)}
+#portrait.compact #portraitPhoto{transform:scale(.45)}
+#portrait .profileGlass #cardName{position:static;transform:none;display:block;width:100%;margin-top:18px;text-align:center;color:#fff;font-size:clamp(22px,6.6vw,29px);letter-spacing:-.6px}
+#accountControls{margin-top:24px;display:grid;gap:10px}
+#accountControls button{display:flex;align-items:center;justify-content:center;gap:9px;min-height:48px;padding:10px;border-radius:26px;font-size:15px;color:white;background:#ffffff20;box-shadow:inset 0 1px 1px #ffffff25}
+#accountControls svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+#accountControls #forget{background:#a9384945;color:#ffdcdf}
+#portrait #dock{position:relative;inset:auto;transform:none;flex:none}
+#portrait #dock button{color:white}
+#portrait #dock #bell[aria-pressed=true]{color:#e5cdff}
+@media(max-height:680px){
+ #portrait{gap:8px;padding-block:calc(env(safe-area-inset-top) + 6px) calc(env(safe-area-inset-bottom) + 8px)}
+ .profileGlass{--diameter:min(36vw,22dvh);padding:16px}
+ #accountControls,#portrait .profileGlass #cardName{margin-top:12px}
+ #portrait #dock{padding:1px}
+}
+@media(max-height:490px) and (orientation:landscape){
+ .profileGlass{width:min(94%,560px);display:grid;grid-template-columns:1fr 1.4fr;align-items:center;column-gap:12px;padding:10px 16px}
+ .profileGlass .stage,.profileGlass #cardName{grid-column:1}
+ #accountControls{grid-column:2;grid-row:1/3;margin:0}
+ #portrait .profileGlass #cardName{font-size:17px;margin-top:6px}
+ .profileGlass:has(#accountControls[hidden]){display:block;width:260px}
+}

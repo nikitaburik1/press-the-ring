@@ -42,7 +42,7 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 28')
+ updateNote('Приложение обновлено · версия 29')
  history.replaceState(null,'',location.pathname)
 }
 async function api(path,data={}){
@@ -90,6 +90,7 @@ function form(register){
  $('login').value=profile?.name||''
  $('login').readOnly=!!profile
  $('enter').textContent=register?'Создать аккаунт':'Войти'
+ $('password').placeholder=register?'Пароль · минимум 12 символов':'Пароль'
  $('password').autocomplete=register?'new-password':'current-password'
  if(!register)$('info').textContent=profile.pending?'Проверим, завершилась ли регистрация с этим ключом. Код не нужен.':'Ключ сохранён здесь. Для входа нужен только пароль.'
 }
@@ -246,7 +247,6 @@ async function login(saved){
    remembered=true
   }catch{warn('Не удалось сохранить автовход на устройстве. В следующий раз понадобится пароль.')}
  }
- $('forget').hidden=!remembered
  $('entryStatus').textContent=remembered?'Автовход включён. Любой, кто разблокировал телефон, может открыть чат.':'Для входа нужен пароль.'
  if(state.session)session=Session.deserialise(identity,raw(state.session))
  applyFont(await get('messageSize').catch(()=>16))
@@ -311,7 +311,7 @@ function renderPresence(){
 $('fromMenu').onclick=()=>{
  $('sessionMenu').close();renderPresence();$('presenceCard').showModal();sync()
 }
-$('closePresence').onclick=()=>$('presenceCard').close()
+$('closePresence').onclick=()=>dismissSheet($('presenceCard'))
 function noteExit(signOut=false){
  if(!token||(!signOut&&awaySent))return
  awaySent=true
@@ -327,18 +327,45 @@ function lock(){
  location.reload()
 }
 
+// Keep the modal in the top layer through the entire dismissing tap.
+function dismissSheet(sheet){
+ if(sheet===actions)return closeMenu()
+ if(!sheet.open||sheet.classList.contains('fadeSheet'))return
+ sheet.classList.add('fadeSheet')
+ setTimeout(()=>{
+  if(sheet.classList.contains('fadeSheet'))sheet.close()
+  sheet.classList.remove('fadeSheet')
+ },170)
+}
+for(const sheet of document.querySelectorAll('dialog:not(#viewer)')){
+ let outside=false
+ function onBackdrop(e){
+  const r=sheet.getBoundingClientRect()
+  return e.target===sheet&&(e.clientX<r.left||e.clientX>=r.right||e.clientY<r.top||e.clientY>=r.bottom)
+ }
+ sheet.addEventListener('pointerdown',e=>{outside=e.isPrimary&&e.button===0&&onBackdrop(e)})
+ sheet.addEventListener('pointercancel',()=>{outside=false})
+ sheet.addEventListener('click',e=>{
+  if(sheet.classList.contains('fadeSheet')||sheet.classList.contains('closing')||(outside&&onBackdrop(e))){
+   e.preventDefault();e.stopImmediatePropagation();dismissSheet(sheet)
+  }
+  outside=false
+ },true)
+ sheet.addEventListener('cancel',e=>{e.preventDefault();dismissSheet(sheet)})
+}
 $('settings').onclick=()=>$('sessionMenu').showModal()
-$('dismissMenu').onclick=()=>$('sessionMenu').close()
+$('dismissMenu').onclick=()=>dismissSheet($('sessionMenu'))
 $('forget').onclick=async()=>{
+ if(!ownView||portrait.hidden)return
  try{
   await del('quickEntry')
   remembered=false
-  $('sessionMenu').close()
+  portrait.hidden=true
   lock()
  }catch{warn('Не удалось отключить автовход. Повтори попытку.')}
 }
 $('refreshChat').onclick=()=>{
- $('sessionMenu').close()
+ if(!ownView||portrait.hidden)return
  $('refresh').click()
 }
 document.addEventListener('visibilitychange',()=>{
@@ -551,8 +578,8 @@ function closeMenu(){
  actions.classList.add('closing')
  setTimeout(()=>{if(actions.classList.contains('closing'))actions.close()},155)
 }
-actions.oncancel=e=>{e.preventDefault();closeMenu()}
-actions.onclick=e=>{if(e.target===actions)closeMenu()}
+
+
 $('closeActions').onclick=closeMenu
 $('replyMessage').onclick=()=>{
  const id=actions.dataset.id
@@ -1720,7 +1747,15 @@ $('invite').oninput=()=>{$('paste').textContent='Вставить';$('pasteHelp'
 $('invite').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('login').focus()}}
 
 let choosing=false
-$('attach').onclick=()=>{$('options').hidden=!$('options').hidden}
+const attachments=$('options')
+function hideAttachments(){
+ if(attachments.hidden||attachments.classList.contains('fadeSheet'))return
+ attachments.classList.add('fadeSheet')
+ setTimeout(()=>{attachments.hidden=true;attachments.classList.remove('fadeSheet')},170)
+}
+$('attach').onclick=()=>{if(attachments.hidden)attachments.hidden=false;else hideAttachments()}
+$('attachShade').onclick=e=>{e.preventDefault();e.stopPropagation();hideAttachments()}
+document.addEventListener('keydown',e=>{if(e.key==='Escape')hideAttachments()})
 for(const id of ['file','shoot','film']){
  const input=$(id)
  input.oncancel=()=>{choosing=false}
@@ -1817,7 +1852,7 @@ function pickPaper(){
  paper.showModal()
 }
 $('wall').onclick=pickPaper
-$('paperClose').onclick=()=>paper.close()
+$('paperClose').onclick=()=>dismissSheet(paper)
 paper.onclose=()=>{
  if(previewPhoto)URL.revokeObjectURL(previewPhoto)
  previewPhoto='';photoBytes=null;paintWall(savedWall)
@@ -1909,7 +1944,7 @@ function openCard(mine){
  if(!active)return
  clearTimeout(hideTimer);$('sessionMenu').close()
  ownView=mine;gesture=null;ignoreTap=0
- $('pEdit').hidden=!mine
+ $('pEdit').hidden=$('accountControls').hidden=$('dock').hidden=!mine
  drawCard(cardFor(mine));collapse(false)
  portrait.hidden=false;$('chat').inert=true
  portrait.getBoundingClientRect()
@@ -1945,7 +1980,7 @@ portrait.onpointermove=e=>{
  if(g.axis==='up'&&!portrait.classList.contains('compact')){
   const t=Math.max(0,Math.min(1,-y/220))
   photoButton.style.transform='scale('+(1-.55*t)+')'
-  photoButton.style.borderRadius=(10+40*t)+'%'
+  photoButton.style.borderRadius='50%'
   $('cardName').style.opacity=1-t
  }
 }
@@ -1980,7 +2015,7 @@ $('pEdit').onclick=()=>{
  $('handleHint').textContent='Логин для входа останется прежним'
  editor.showModal()
 }
-$('discard').onclick=()=>editor.close()
+$('discard').onclick=()=>dismissSheet(editor)
 editor.onclose=()=>{cardDraft=null;drawCard(cardFor(ownView))}
 const filePicker=$('avatarFile')
 $('pickAvatar').onclick=()=>{if(ownView&&editor.open)filePicker.click()}
@@ -2035,8 +2070,8 @@ function saveFont(){
  set('messageSize',fontRange.valueAsNumber).catch(()=>warn('Не удалось сохранить размер шрифта'))
 }
 $('fontButton').onclick=()=>fontSheet.showModal()
-$('fontBack').onclick=()=>fontSheet.close()
-fontSheet.onclick=e=>{if(e.target===fontSheet&&e.clientY<fontSheet.getBoundingClientRect().top)fontSheet.close()}
+$('fontBack').onclick=()=>dismissSheet(fontSheet)
+
 fontRange.oninput=()=>{
  const stream=$('stream'),end=stream.scrollHeight-stream.scrollTop-stream.clientHeight<30
  applyFont(fontRange.valueAsNumber)
