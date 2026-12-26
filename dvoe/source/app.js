@@ -42,7 +42,7 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 32')
+ updateNote('Приложение обновлено · версия 33')
  history.replaceState(null,'',location.pathname)
 }
 async function api(path,data={}){
@@ -392,7 +392,7 @@ function beat(force=false){
 }
 setInterval(()=>beat(),1000)
 function node(tag,cls='',str=''){const e=document.createElement(tag);e.className=cls;e.textContent=str;return e}
-function excerpt(m){if(m.fog&&!m.mine)return "Запотевшее стекло 💧";return m.kind==='text'?m.value.replace(/\s+/g,' ').slice(0,100):kinds[m.kind]}
+function excerpt(m){if(m.fog&&(!m.mine||m.sharedMist)&&!state.wipes?.[m.id]?.done)return 'Запотевшее стекло';return m.kind==='text'?m.value.replace(/\s+/g,' ').slice(0,100):kinds[m.kind]}
 function quote(btn,id){
  const m=messages.get(id)
  btn.replaceChildren()
@@ -636,6 +636,7 @@ async function changeMessage(op,id,value,mine){
  const m=messages.get(id)
  if(!m||m.mine!==mine||!['edit','delete'].includes(op))return commit()
  if(op==='edit'&&(m.kind!=='text'||typeof value!=='string'||value.length>4000||!value.trim()))return commit()
+ if(op==='delete'&&state.wipes)delete state.wipes[id]
  if(op==='delete'&&state.hearts)delete state.hearts[id]
  const edited=op==='edit'?{...m,edited:true,value}:null
  state.session=b64(session.serialise())
@@ -750,14 +751,27 @@ function takeFog(){
 }
 drop.onpointerdown=e=>e.preventDefault()
 drop.onclick=()=>setFog(drop.getAttribute('aria-pressed')!=='true')
-function mist(el){
+// Snapshots use bubble-relative coordinates. Coalesce movement while the
+// encrypted queue is busy, and always include the last stroke on release.
+function acceptWipe(w,remote){
+ const m=messages.get(w?.id)
+ if(!m?.sharedMist||!m.fog||m.mine!==remote||!['photo','text'].includes(m.kind))return false
+ if(typeof w.done!=='boolean'||!Array.isArray(w.points)||w.points.length>256||
+    !w.points.every(p=>Array.isArray(p)&&p.length===3&&p.every(v=>Number.isInteger(v)&&v>=0&&v<=1000)&&p[2]<=1))return false
+ const old=state.wipes?.[m.id]
+ if(old?.done||(!w.done&&w.points.length<=(old?.points.length||0)))return false
+ state.wipes??={}
+ state.wipes[m.id]=w.done?{done:true}:{points:w.points}
+ if(remote)$(m.id)?.followMist?.(w)
+ if(w.done)updateQuotes(m.id)
+ return true
+}
+function mist(el,m){
  // The original stays sharp. Two complementary masks expose it only
  // inside the wiped area. The fog samples a copy, never the wallpaper.
  const cover=node('div','mist'),original=node('div','underMist')
- cover.setAttribute('aria-label','Проведи пальцем, чтобы стереть туман')
- cover.tabIndex=0;cover.setAttribute('role','button')
- const glyph=$('fog').querySelector('svg').cloneNode(true)
- glyph.setAttribute('aria-hidden','true')
+ cover.setAttribute('aria-label',m.mine?'Туман может стереть только собеседник':'Проведи пальцем, чтобы стереть туман')
+ if(!m.mine){cover.tabIndex=0;cover.setAttribute('role','button')}
  const detail=el.querySelector(':scope > small')
  while(el.firstChild!==detail)original.append(el.firstChild)
  original.inert=true
@@ -766,10 +780,10 @@ function mist(el){
  frost.className='condensation'
  frost.setAttribute('aria-hidden','true')
  for(const n of frost.querySelectorAll('button,a'))n.replaceWith(node('span','',n.textContent))
- cover.append(frost,glyph)
+ cover.append(frost)
  el.classList.add('fogged')
  el.append(cover)
- let last,travel=0,done=false,defs,trails,path='',frame
+ let last,travel=0,done=false,defs,trails,frame
  function svg(tag,attrs){
   const n=document.createElementNS('http://www.w3.org/2000/svg',tag)
   for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v)
@@ -782,7 +796,7 @@ function mist(el){
    const key=id+'-'+i
    const mask=svg('mask',{id:key,'mask-type':'luminance',x:0,y:0,width:1,height:1,maskUnits:'objectBoundingBox',maskContentUnits:'userSpaceOnUse'})
    const trail=svg('path',{stroke:i?'black':'white','stroke-width':44,'stroke-linecap':'round','stroke-linejoin':'round',fill:'none'})
-   if(i)mask.append(svg('rect',{width:Math.ceil(cover.offsetWidth)+1,height:Math.ceil(cover.offsetHeight)+1,fill:'white'}))
+   if(i)mask.append(svg('rect',{width:cover.offsetWidth+1,height:cover.offsetHeight+1,fill:'white'}))
    mask.append(trail);defs.append(mask)
    layer.style.webkitMaskImage=layer.style.maskImage='url(#'+key+')'
    return trail
@@ -796,17 +810,78 @@ function mist(el){
   original.style.maskImage=original.style.webkitMaskImage=''
   original.style.visibility='visible'
   cover.animate([{opacity:1},{opacity:0}],{duration:280,fill:'forwards'}).onfinish=()=>{
-   cover.remove();defs?.remove();original.replaceWith(...original.childNodes);el.classList.remove('fogged');delete el.unmist
+   cover.remove();defs?.remove();original.replaceWith(...original.childNodes);el.classList.remove('fogged');delete el.unmist;delete el.followMist
   }
  }
- el.unmist=()=>{done=true;cancelAnimationFrame(frame)}
- cover.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();clear()}}
+ const points=state.wipes?.[m.id]?.points?.slice()||[]
+ let shown=points.length,finishAfter=false,travelStart=true,queued=false,timer,changed=false
+ function draw(){
+  if(done||!el.isConnected||!shown||!cover.clientWidth||!cover.clientHeight)return
+  if(!trails)startMask()
+  const sx=cover.clientWidth/1000,sy=cover.clientHeight/1000
+  let d=''
+  for(let i=0;i<shown;i++){
+   let [x,y,start]=points[i]
+   if(!start&&i&&shown-i<1){
+    const [px,py]=points[i-1]
+    x=px+(x-px)*(shown-i);y=py+(y-py)*(shown-i)
+   }
+   d+=(start||!i?'M':'L')+Math.round(x*sx)+' '+Math.round(y*sy)
+  }
+  for(const trail of trails)trail.setAttribute('d',d)
+ }
+ const resize=new ResizeObserver(()=>{
+  const rect=defs?.querySelector('rect')
+  if(rect){
+   rect.setAttribute('width',cover.offsetWidth+1)
+   rect.setAttribute('height',cover.offsetHeight+1)
+  }
+  draw()
+ })
+ resize.observe(cover)
+ el.unmist=()=>{done=true;cancelAnimationFrame(frame);clearTimeout(timer);resize.disconnect()}
+ function reveal(){
+  resize.disconnect();cancelAnimationFrame(frame);clear()
+ }
+ if(m.mine){
+  // Outgoing covers have no local reveal handlers, including keyboard.
+  el.followMist=w=>{
+   points.splice(0,points.length,...w.points)
+   finishAfter=w.done
+   if(frame)return
+   const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
+   let first
+   const from=shown
+   function play(now){
+    if(done||!el.isConnected)return
+    first??=now
+    const t=reduced?1:Math.min(1,(now-first)/Math.min(320,Math.max(90,(points.length-from)*13)))
+    shown=Math.min(points.length,from+(points.length-from)*t)
+    draw()
+    if(t<1)frame=requestAnimationFrame(play)
+    else{frame=0;if(finishAfter)reveal()}
+   }
+   frame=requestAnimationFrame(play)
+  }
+  return
+ }
+ async function flush(){
+  clearTimeout(timer);timer=null
+  if(!changed||queued||!m.sharedMist||!messages.has(m.id))return
+  changed=false;queued=true
+  try{await send('hello',{wipe:{id:m.id,points:points.slice(),done}})}
+  catch(e){warn(e)}
+  finally{queued=false;if(changed)flush()}
+ }
+ function complete(){
+  if(done)return
+  reveal();changed=true;flush()
+ }
+ cover.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();complete()}}
  cover.onpointerdown=e=>{
   e.stopPropagation()
   if(!e.isPrimary||done)return
-  cover.setPointerCapture(e.pointerId);last=[e.clientX,e.clientY]
-  const r=cover.getBoundingClientRect()
-  path+='M'+Math.round(last[0]-r.left)+' '+Math.round(last[1]-r.top)
+  cover.setPointerCapture(e.pointerId);last=[e.clientX,e.clientY];travelStart=true
  }
  cover.onpointermove=e=>{
   e.stopPropagation()
@@ -814,18 +889,16 @@ function mist(el){
   const x=e.clientX,y=e.clientY,d=Math.hypot(x-last[0],y-last[1])
   if(d<2)return
   const r=cover.getBoundingClientRect()
-  path+='L'+Math.round(x-r.left)+' '+Math.round(y-r.top)
-  if(!frame)frame=requestAnimationFrame(()=>{
-   frame=0
-   if(!el.isConnected||done)return
-   if(!trails)startMask()
-   for(const trail of trails)trail.setAttribute('d',path)
-   glyph.style.opacity=0
-  })
-  last=[x,y];travel+=d
-  if(travel>=Math.max(28,Math.min(240,r.width*.65+r.height*.22)))clear()
+  const norm=v=>Math.max(0,Math.min(1000,Math.round(v*1000)))
+  function add(x,y,move){points.push([norm((x-r.left)/r.width),norm((y-r.top)/r.height),move])}
+  if(travelStart){add(last[0],last[1],1);travelStart=false}
+  add(x,y,0);shown=points.length
+  if(!frame)frame=requestAnimationFrame(()=>{frame=0;draw()})
+  last=[x,y];travel+=d;changed=true
+  if(travel>=Math.max(28,Math.min(240,r.width*.65+r.height*.22))||points.length>=254)complete()
+  else if(!timer)timer=setTimeout(flush,150)
  }
- cover.onpointercancel=cover.onpointerup=e=>{e.stopPropagation();last=null}
+ cover.onpointercancel=cover.onpointerup=e=>{e.stopPropagation();last=null;flush()}
  cover.oncontextmenu=e=>{e.preventDefault();e.stopPropagation()}
 }
 
@@ -1124,7 +1197,7 @@ function show(m,prepend=false){
  pic.src=m.url
  if(m.kind==='clip'){pic.muted=true;pic.playsInline=true;pic.preload='metadata';pic.src+='#t=0.1'}
  el.append(pic);if(m.kind==='clip')el.append(node('span','clipLabel','▶'))
- single=()=>inspect(m)
+ single=()=>{if(!el.classList.contains('fogged'))inspect(m)}
  }
  }
  const detail=node('small','',messageStamp(m))
@@ -1133,7 +1206,7 @@ function show(m,prepend=false){
  arrow.setAttribute('aria-hidden','true')
  arrow.innerHTML='<svg viewBox="0 0 24 24"><path d="M10 5 3 12l7 7v-4q8-1 11 4-1-10-11-10z"/></svg>'
  el.append(detail,heart,arrow);if(prepend)s.prepend(el);else s.append(el);drawHeart(m.id);gestures(el,m,single)
- if(m.fog&&!m.mine&&['text','photo'].includes(m.kind))mist(el)
+ if(m.fog&&(!m.mine||m.sharedMist)&&!state.wipes?.[m.id]?.done&&['text','photo'].includes(m.kind))mist(el,m)
  if(m.kind==='photo'||m.kind==='clip'){
   const attachment=el.querySelector('.attachment')
   const initial=el.offsetHeight
@@ -1181,6 +1254,7 @@ setInterval(()=>{
  }
 },500)
 async function queue(kind,value='',mime='',fog=false){
+ if(kind==='hello'&&value?.wipe&&!acceptWipe(value.wipe,false))return
  if(kind==='publish'){
   const local=messages.get(value)
   if(!local?.pending)return
@@ -1194,7 +1268,7 @@ async function queue(kind,value='',mime='',fog=false){
   return
  }
  const control=kind==='edit'||kind==='delete'
- const m={kind,value,mime,...(fog?{fog:true}:{}),time:Date.now(),expiry:0,id:slot+':'+crypto.randomUUID()}
+ const m={kind,value,mime,...(fog?{fog:true,sharedMist:true}:{}),time:Date.now(),expiry:0,id:slot+':'+crypto.randomUUID()}
  if(control){
   const original=messages.get(value)
   if(!original)return
@@ -1233,6 +1307,7 @@ async function receive(item){
  if(m.id!==item.id||!['hello','text','audio','video','photo','clip','heart'].includes(m.kind))throw Error('Ошибка проверки конверта')
  session=next;state.pre=null;state.seen.push(item.id);state.seen=state.seen.slice(-512)
  if(m.kind==='heart')updateHeart(m,false)
+ if(m.kind==='hello'&&m.value?.wipe)acceptWipe(m.value.wipe,true)
  if(m.kind==='hello'&&m.value?.fixed)acceptPin(m.value.fixed,3-slot)
  if(m.kind==='hello'&&m.value?.card&&validCard(m.value.card)){
   state.otherCard=m.value.card
@@ -1321,7 +1396,7 @@ setInterval(()=>{if(Date.now()-feedTime>6500||state?.out?.length)sync()},2100)
 async function send(...args){
  while(busy)await new Promise(r=>setTimeout(r,60))
  if(!active||!session)return
- if(!token)throw Error('Нет связи с сервером')
+ if(!token&&!(args[0]==='hello'&&args[1]?.wipe))throw Error('Нет связи с сервером')
  busy=true
  try{await queue(...args)}finally{busy=false}
  sync()
