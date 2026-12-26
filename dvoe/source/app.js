@@ -42,7 +42,7 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 31')
+ updateNote('Приложение обновлено · версия 32')
  history.replaceState(null,'',location.pathname)
 }
 async function api(path,data={}){
@@ -1433,7 +1433,8 @@ function trackRecording(e,finish){
  },options)
  window.addEventListener('pointercancel',ev=>{if(ev.pointerId===id)cancel()},options)
  holder.addEventListener('lostpointercapture',ev=>{if(ev.target===holder&&ev.pointerId===id)cancel()},options)
- window.addEventListener('blur',cancel,options)
+ // Blurring a focused composer is part of recording startup.
+ window.addEventListener('blur',cancel,{signal:listeners.signal})
  window.addEventListener('pagehide',cancel,options)
  return detach
 }
@@ -1479,6 +1480,17 @@ function voiceBackup(){
   }
  }
 }
+// The recording controls can disappear before the synthetic click arrives.
+let consumeRecordTap=false
+document.addEventListener('pointerdown',e=>{
+ if(e.isPrimary)consumeRecordTap=!!e.target.closest('#cancel,#finish')
+},true)
+document.addEventListener('click',e=>{
+ if(!consumeRecordTap||!e.detail)return
+ consumeRecordTap=false
+ if(e.target.closest('#record'))return
+ e.preventDefault();e.stopImmediatePropagation()
+},true)
 async function record(video,press){
  if(rec||!active)return
  const preview=$('preview'),flip=$('flip'),panel=$('record')
