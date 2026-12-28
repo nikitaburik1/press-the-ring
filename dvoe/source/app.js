@@ -42,7 +42,7 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 40')
+ updateNote('Приложение обновлено · версия 41')
  history.replaceState(null,'',location.pathname)
 }
 // The relay token is short-lived. A 401 must not tear down the page, a draft
@@ -901,6 +901,7 @@ const waveReader=new IntersectionObserver(entries=>{
    const context=new OfflineAudioContext(1,1,16000)
    const bytes=await m.audioBlob.arrayBuffer();delete m.audioBlob
    const decoded=await context.decodeAudioData(bytes)
+   displayLength(el.querySelector('.recordLength'),decoded.duration)
    const samples=decoded.getChannelData(0),step=samples.length/bars.length
    const peaks=Array.from(bars,(_,i)=>{
     let sum=0
@@ -1145,13 +1146,13 @@ function stageRound(){
   await Promise.all(tasks)
   if(begin)api('drop',{id:file.id}).catch(()=>{})
  }
- async function finish(blob,mime,reply){
-  const m={kind:'video',id:slot+':'+crypto.randomUUID(),time:Date.now(),expiry:0,mime,value:'',mine:true,file,pending:true,reply}
+ async function finish(blob,mime,reply,durationMs){
+  const m={kind:'video',durationMs,id:slot+':'+crypto.randomUUID(),time:Date.now(),expiry:0,mime,value:'',mine:true,file,pending:true,reply}
   file.count=tasks.length;file.size=blob.size
   // Local save waits for encryption only, never for a slow upload.
   await Promise.all(encrypted)
   if(!file.count||file.count>80||parts.filter(Boolean).length!==file.count){
-   cancel();return send('video',b64(await blob.arrayBuffer()),mime,false,reply)
+   cancel();return send('video',b64(await blob.arrayBuffer()),mime,false,reply,durationMs)
   }
   await setMany([await seal('msg'+m.id,m),['film'+m.id,parts]])
   show(m)
@@ -1370,6 +1371,23 @@ const nearMedia=new IntersectionObserver(items=>{
   else{item.pending=null;item.timer=setTimeout(()=>releaseMedia(el),3500)}
  }
 },{root:$('stream'),rootMargin:'650px 0px'})
+function displayLength(duration,seconds){
+ if(!Number.isFinite(seconds)||seconds<=0)return
+ const n=Math.max(1,Math.round(seconds))
+ duration.textContent=Math.floor(n/60)+':'+String(n%60).padStart(2,'0')
+}
+function recordingInfo(media,m,heart,stamp){
+ const info=node('div','recordingInfo'),duration=node('span','recordLength')
+ info.append(duration,heart,stamp)
+ const display=seconds=>displayLength(duration,seconds)
+ // Older messages have no saved length. Use the existing lazy player only.
+ if(Number.isFinite(m.durationMs))display(m.durationMs/1000)
+ const update=()=>display(media.duration)
+ media.addEventListener('durationchange',update)
+ media.addEventListener('loadedmetadata',update)
+ media.addEventListener('ended',()=>{if(!duration.textContent)display(media.currentTime)})
+ return info
+}
 function show(m,prepend=false){
  if(m.expiry&&m.expiry<=Date.now()){del('msg'+m.id);return}
  const s=$('stream'),stick=!prepend&&(s.scrollHeight-s.scrollTop-s.clientHeight<110||m.mine)
@@ -1488,7 +1506,9 @@ function show(m,prepend=false){
  const arrow=node('span','replyArrow')
  arrow.setAttribute('aria-hidden','true')
  arrow.innerHTML='<svg viewBox="0 0 24 24"><path d="M10 5 3 12l7 7v-4q8-1 11 4-1-10-11-10z"/></svg>'
- el.append(detail,heart,arrow);if(prepend)s.prepend(el);else s.append(el);drawHeart(m.id);gestures(el,m,single)
+ if(m.kind==='audio'||m.kind==='video')el.append(recordingInfo(el.querySelector('audio,video'),m,heart,detail),arrow)
+ else el.append(detail,heart,arrow)
+ if(prepend)s.prepend(el);else s.append(el);drawHeart(m.id);gestures(el,m,single)
  if(concealed(m)&&['text','photo'].includes(m.kind))mist(el,m)
  if(inline){
   if(blob)bindMedia(el,blob)
@@ -1609,13 +1629,13 @@ setInterval(()=>{
   db.delMany(['msg'+id,'summary'+id,'film'+id],storage).catch(warn)
  }
 },500)
-async function queue(kind,value='',mime='',fog=false,reply=null){
+async function queue(kind,value='',mime='',fog=false,reply=null,durationMs){
  if(kind==='hello'&&value?.wipe&&!acceptWipe(value.wipe,false))return
  if(kind==='publish'){
   const local=messages.get(value)
   if(!local?.pending)return
   const {id,time,mime,file,reply}=local
-  const packet={id,time,kind:'video',expiry:0,value:'',mime,file,reply}
+  const packet={id,time,kind:'video',durationMs:local.durationMs,expiry:0,value:'',mime,file,reply}
   const body=b64(Session.encrypt(session,enc.encode(JSON.stringify(packet))).serialise())
   state.out.push({id,body,expiry:0,alert:true})
   state.session=b64(session.serialise())
@@ -1624,7 +1644,7 @@ async function queue(kind,value='',mime='',fog=false,reply=null){
   return
  }
  const control=kind==='edit'||kind==='delete'
- const m={kind,value,mime,...(fog?{fog:true,sharedMist:true}:{}),time:Date.now(),expiry:0,id:slot+':'+crypto.randomUUID()}
+ const m={kind,value,mime,durationMs,...(fog?{fog:true,sharedMist:true}:{}),time:Date.now(),expiry:0,id:slot+':'+crypto.randomUUID()}
  // Preserve a readable fallback for devices that haven't updated yet.
  if(kind==='document'){m.kind='text';m.doc=value;m.value='Файл · '+value.name}
  if(control){
@@ -1817,12 +1837,12 @@ function takeReply(){
  if(ref)replyTo(null)
  return ref
 }
-async function send(kind,value='',mime='',fog=false,reply){
+async function send(kind,value='',mime='',fog=false,reply,durationMs){
  if(!active||!session)throw Error('Сначала подтвердите подключение к чату')
  if(peerChanged||(!token&&!reconnect))throw Error('Обмен приостановлен')
  const ref=reply===undefined&&['text','audio','video','photo','clip'].includes(kind)?takeReply():reply
  try{
-  await writeLocal(()=>queue(kind,value,mime,fog,ref))
+  await writeLocal(()=>queue(kind,value,mime,fog,ref,durationMs))
  }catch(e){
   if(ref&&!target&&messages.has(ref))replyTo(ref)
   throw e
@@ -2004,7 +2024,7 @@ async function record(video,press){
  const chunks=[]
  let stage,backup,stopTimer,reply
  const pause=$('pauseRec'),torch=$('torch'),compose=$('compose'),ring=$('ring').querySelector('circle')
- let progress,pausedAt=0,pausedTime=0,started=0,readyTimer,cancelReady
+ let progress,pausedAt=0,pausedTime=0,durationMs,started=0,readyTimer,cancelReady
  const size=540
  const constraints=mode=>({facingMode:mode,width:{ideal:960,max:1280},height:{ideal:720,max:1280},frameRate:{ideal:30,max:30}})
  function paint(){
@@ -2056,7 +2076,10 @@ async function record(video,press){
   closing=true;discard=cancel;clearInterval(tick);restoreComposer()
   flip.disabled=$('finish').disabled=$('cancel').disabled=true
   backup?.freeze()
-  if(!cancel)reply=takeReply()
+  if(!cancel){
+   durationMs=Math.max(1,Math.round((pausedAt||performance.now())-started-pausedTime))
+   reply=takeReply()
+  }
   if(video&&!cancel)try{paint();output.getVideoTracks()[0]?.requestFrame?.()}catch{}
   if(cancel){
    chunks.length=0
@@ -2234,8 +2257,8 @@ async function record(video,press){
     }
     if(!blob.size)throw Error('Запись не получена. Удерживай кнопку чуть дольше.')
     if(blob.size>8000000)throw Error('Запись больше 8 МБ. Запиши покороче.')
-    if(stage)await stage.finish(blob,blob.type,reply)
-    else await send(video?'video':'audio',b64(await blob.arrayBuffer()),blob.type,false,reply)
+    if(stage)await stage.finish(blob,blob.type,reply,durationMs)
+    else await send(video?'video':'audio',b64(await blob.arrayBuffer()),blob.type,false,reply,durationMs)
    }catch(e){
     stage?.cancel()
     if(reply&&!target&&messages.has(reply))replyTo(reply)

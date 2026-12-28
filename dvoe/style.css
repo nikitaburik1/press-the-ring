@@ -169,8 +169,13 @@ input::placeholder,#line::placeholder{color:#eee;opacity:.93}
 #chat #stream .msg.circleMessage{padding:0;max-width:96%;background:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;margin-block:12px}
 .circleMessage .round{display:block;aspect-ratio:1;object-fit:cover;border-radius:50%}
 .circleMessage>.quote{width:0;min-width:100%;background:#0004}
-.circleMessage>small{position:absolute;bottom:0;right:0;margin:0;line-height:1;opacity:1;color:white;text-shadow:0 1px 3px #000,0 0 6px #0009;pointer-events:none}
-#stream .circleMessage>.heart{left:0;right:auto;bottom:0}
+.recordingInfo{display:flex;align-items:center;gap:6px;min-height:16px;font:400 11px/1.2 -apple-system,BlinkMacSystemFont,Arial,sans-serif;font-variant-numeric:tabular-nums;text-shadow:0 1px 3px #000,0 0 5px #0008}
+.recordLength{margin-right:auto;opacity:.82}
+.voiceMessage .recordLength{padding-left:25px}
+.recordingInfo>small{margin:0;line-height:1.2}
+#stream .recordingInfo>.heart{position:relative;inset:auto;flex:none;padding:0 4px;line-height:16px;font-size:14px;background:none;-webkit-backdrop-filter:none;backdrop-filter:none;text-shadow:inherit}
+#stream .recordingInfo>.heart::after{content:'';position:absolute;inset:-5px -3px}
+#stream .msg.voiceMessage.liked{margin-bottom:9px}
 .circleMessage.lit::after{display:none}
 .circleMessage.lit .round{animation:litRound 1s both}
 @keyframes litRound{0%,55%{filter:brightness(1.38)}100%{filter:brightness(1)}}
@@ -433,7 +438,7 @@ dialog.fadeSheet::backdrop{animation:fadeOut .17s forwards}
 
 #stream .msg.mine .mist{pointer-events:none;cursor:default}
 /* Visible only until the relay has accepted a locally saved message. */
-#stream .msg.queued > small::before{content:'';display:inline-block;width:.58em;height:.58em;vertical-align:.02em;margin-right:.35em;border:1px dotted currentColor;border-radius:50%}
+#stream .msg.queued > small::before,#stream .msg.queued > .recordingInfo > small::before{content:'';display:inline-block;width:.58em;height:.58em;vertical-align:.02em;margin-right:.35em;border:1px dotted currentColor;border-radius:50%}
 
 /* Chat controls float above the scroller and below modal sheets. */
 #chat,#chat #stream{touch-action:pan-y pinch-zoom;overscroll-behavior-x:none}
