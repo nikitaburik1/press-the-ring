@@ -42,7 +42,7 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 42')
+ updateNote('Приложение обновлено · версия 43')
  history.replaceState(null,'',location.pathname)
 }
 // The relay token is short-lived. A 401 must not tear down the page, a draft
@@ -527,10 +527,26 @@ async function jump(id){
  el.classList.remove('lit');void el.offsetWidth;el.classList.add('lit')
  },reduced?0:340)
 }
-function replyTo(id){
+// Trigger only from a user action, never when restoring a failed send.
+function replyPulse(){
+ try{
+  if(typeof navigator.vibrate==='function'){navigator.vibrate(18);return}
+  // Safari provides tactile feedback for native switches on supported phones.
+  const input=document.createElement('input')
+  if(!('switch' in input))return
+  const label=document.createElement('label')
+  input.type='checkbox';input.setAttribute('switch','');input.tabIndex=-1
+  label.setAttribute('aria-hidden','true')
+  label.style.cssText='position:fixed;left:0;top:0;opacity:0;pointer-events:none'
+  label.append(input);document.body.append(label)
+  try{label.click()}finally{label.remove()}
+ }catch{} // Haptics are optional, including in standalone web apps.
+}
+function replyTo(id,feedback=false){
  if(id&&!session)return warn('Подтверди подключение к чату')
  target=messages.has(id)?id:null
  $('answer').hidden=!target
+ if(target&&feedback)replyPulse()
  if(target){$('answer').animate([{opacity:0,translate:'0 9px'},{opacity:1,translate:'0 -2px',offset:.72},{translate:'0 0'}],{duration:245});quote($('draft'),id);$('line').focus({preventScroll:true})}
  else $('draft').replaceChildren()
 }
@@ -819,7 +835,7 @@ $('closeActions').onclick=closeMenu
 $('replyMessage').onclick=()=>{
  const id=actions.dataset.id
  // Keep focus within the original tap so iOS can open the keyboard.
- actions.close();replyTo(id)
+ actions.close();replyTo(id,true)
 }
 const editSheet=$('editSheet'),editValue=$('editValue')
 let copyTimer
@@ -909,6 +925,7 @@ function removeMessage(id){
   if(m.file&&!m.mine)api('drop',{received:true,id:m.file.id}).catch(()=>{})
  }
  if(m.url)URL.revokeObjectURL(m.url)
+ if(el===replyPull)replyPull=null
  game?.remove?.(id)
  messages.delete(id);expiring.delete(id);el?.unmist?.();el?.remove()
  if(state.hearts)delete state.hearts[id]
@@ -955,6 +972,7 @@ async function changeMessage(op,id,value,mine){
  updateQuotes(id)
  if(stick)bottom()
 }
+let replyPull=null
 const reduceReplyMotion=matchMedia('(prefers-reduced-motion: reduce)')
 function gestures(el,m,single){
  let down,timer,last=0,delay,handled=false,suppressZoom=false,drag=false
@@ -964,6 +982,7 @@ function gestures(el,m,single){
  function reset(reply=false){
   if(!drag)return
   drag=false
+  if(replyPull===el)replyPull=null
   el.classList.remove('pulling')
   el.style.translate=''
   arrow.style.removeProperty('--reveal')
@@ -993,7 +1012,7 @@ function gestures(el,m,single){
   if(!drag){
    if(dy>Math.abs(dx)&&dy>=9||dx<=-9){down=null;return}
    if(dx<6||dx<dy*1.2)return
-   drag=true
+   drag=true;replyPull=el
    rebound?.cancel();arrowMotion?.cancel()
    el.classList.add('pulling')
    if(e.type==='pointermove'&&!el.hasPointerCapture(e.pointerId)){
@@ -1007,6 +1026,13 @@ function gestures(el,m,single){
   arrow.style.setProperty('--reveal',Math.min(1,offset/threshold))
  }
 
+ // Pointer capture alone does not stop a native pan from cancelling reply.
+ // Only claim a single finger that has committed to the horizontal gesture.
+ el.addEventListener('touchmove',e=>{
+  if(!down||handled||e.touches.length!==1||!e.cancelable)return
+  const touch=e.touches[0],dx=down.x-touch.clientX,dy=Math.abs(touch.clientY-down.y)
+  if(drag||(dx>=6&&dx>=dy*1.2))e.preventDefault()
+ },{passive:false})
  // A reaction is handled on pointerup. Cancel the matching native double tap
  // without preventing scrolling, pinch gestures or clicks on links and quotes.
  el.addEventListener('touchend',e=>{
@@ -1053,7 +1079,7 @@ function gestures(el,m,single){
   const reply=pulled&&(dx>=threshold||flick)
   down=null
   reset(reply)
-  if(reply){suppressZoom=e.pointerType==='touch';replyTo(m.id);return}
+  if(reply){suppressZoom=e.pointerType==='touch';replyTo(m.id,true);return}
   if(pulled||quoteTap||suppressLink||e.target.closest('a'))return
  const now=Date.now()
  if(now-last<330){
@@ -1493,7 +1519,7 @@ function bindMedia(el,blob){
    const bottom=atEnd(),above=el.getBoundingClientRect().bottom<=readingArea().top
    const h=el.offsetHeight
    for(const node of elements){node.style.width='';node.style.height=''}
-   if(bottom)stream.scrollTop=stream.scrollHeight
+   if(bottom&&!replyPull?.isConnected)stream.scrollTop=stream.scrollHeight
    else if(above)stream.scrollTop+=el.offsetHeight-h
    scheduleEnd()
   },{once:true})
@@ -1785,7 +1811,7 @@ function scheduleEnd(){
 }
 chatStream.addEventListener('scroll',scheduleEnd,{passive:true})
 for(const type of ['pointerdown','wheel'])chatStream.addEventListener(type,()=>{navigationRun++},{passive:true})
-function bottom(){if(game)return;chatStream.scrollTop=chatStream.scrollHeight;scheduleEnd()}
+function bottom(){if(game||replyPull?.isConnected)return;chatStream.scrollTop=chatStream.scrollHeight;scheduleEnd()}
 endButton.onmousedown=e=>e.preventDefault()
 endButton.onclick=()=>{
  const run=++navigationRun
