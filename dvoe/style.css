@@ -653,3 +653,58 @@ dialog.fadeSheet::backdrop{animation:fadeOut .17s forwards}
  outline:1px solid #ffffff73;outline-offset:-3px
 }
 #portrait .pNav button:active{scale:.93}
+
+/* The header surface fades independently of the live name and presence. */
+#chat:has(#stream:not([hidden])) header{
+ isolation:isolate;background:transparent;-webkit-backdrop-filter:none;backdrop-filter:none;
+ min-height:calc(66px + env(safe-area-inset-top));padding-block:calc(8px + env(safe-area-inset-top)) 8px
+}
+#chat header::before{
+ content:'';position:absolute;inset:0;pointer-events:none;z-index:-1;
+ background:#0006;-webkit-backdrop-filter:blur(15px) brightness(.78);backdrop-filter:blur(15px) brightness(.78)
+}
+#expandChat{
+ position:absolute;display:grid;place-items:center;left:52px;bottom:14px;
+ width:38px;height:38px;padding:0;border-radius:50%;background:var(--lens);box-shadow:var(--edge);
+ color:white;touch-action:manipulation
+}
+#expandChat svg{width:20px;height:20px;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+#expandChat::after{content:'';position:absolute;inset:-3px}
+#expandChat:active{scale:.91}
+#nameCapsule{
+ flex:1;min-width:0;overflow:hidden;padding:0;line-height:1.2;background:none;
+ color:white;font:inherit;opacity:1;border-radius:32px;text-align:center;touch-action:manipulation
+}
+#nameCapsule:disabled{cursor:default;-webkit-text-fill-color:currentColor}
+#nameCapsule #status{font-weight:400}
+#chat:has(#stream[hidden]) #expandChat{display:none}
+#chat header.floating{
+ pointer-events:none;justify-content:center;padding-inline:12px
+}
+#chat header.floating::before,#chat header.floating>button:not(#nameCapsule){
+ opacity:0;visibility:hidden;pointer-events:none
+}
+#chat header.floating #nameCapsule{
+ position:relative;pointer-events:auto;flex:none;width:max-content;max-width:100%;
+ min-width:min(164px,100%);min-height:46px;padding:5px 19px;
+ background:linear-gradient(155deg,#ffffff22,transparent 56%,#ffffff0d),#141414a6;
+ -webkit-backdrop-filter:blur(18px) saturate(.8) brightness(.77);
+ backdrop-filter:blur(18px) saturate(.8) brightness(.77);
+ box-shadow:inset 0 1px 1px #ffffff61,inset 0 -1px 1px #ffffff24,0 1px 3px #0002,0 5px 13px #0001;
+ text-shadow:0 1px 3px #0004
+}
+#chat header.floating #who{font-size:16px;font-weight:600;letter-spacing:-.25px}
+#chat header.floating #status{font-size:11.5px;line-height:1.2;margin-top:1px;color:#ffffffc9}
+#chat header.floating #nameCapsule:active{scale:.96}
+#chat header.floating~#stream{padding-inline:9px}
+@media(max-width:370px){
+ #expandChat{left:49px;bottom:15px;width:36px;height:36px}
+}
+@media(prefers-reduced-motion:no-preference){
+ #chat header::before,#chat header>button:not(#nameCapsule){
+  transition:opacity .16s,visibility .16s,scale .19s cubic-bezier(.16,.88,.34,1.2)
+ }
+ #chat header.floating>button:not(#nameCapsule){scale:.8}
+ #chat header.floating #nameCapsule{animation:floatName .24s cubic-bezier(.2,.8,.28,1.16);transition:scale .16s}
+ @keyframes floatName{from{transform:translateY(-3px) scale(.93);box-shadow:none}}
+}

@@ -42,7 +42,7 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 37')
+ updateNote('Приложение обновлено · версия 38')
  history.replaceState(null,'',location.pathname)
 }
 // The relay token is short-lived. A 401 must not tear down the page, a draft
@@ -290,6 +290,7 @@ async function login(saved){
  }
  if(state.session)session=Session.deserialise(identity,raw(state.session))
  applyFont(await get('messageSize').catch(()=>16))
+ applyWideChat(await get('wideChat').catch(()=>false)===true)
  const history=[]
  const allKeys=new Set(await db.keys(storage))
  const ids=[...allKeys].filter(id=>String(id).startsWith('msg'))
@@ -1499,6 +1500,45 @@ function show(m,prepend=false){
 }
 // The scroller spans the viewport. Only its first and last items need clearance.
 const chatStream=$('stream'),chatHeader=document.querySelector('#chat header'),composerBar=$('bar'),pinBar=$('pinned')
+const expandChat=$('expandChat'),nameCapsule=$('nameCapsule')
+function applyWideChat(wide){
+ chatHeader.classList.toggle('floating',wide)
+ nameCapsule.disabled=!wide
+ if(wide)nameCapsule.setAttribute('aria-description','Нажми, чтобы вернуть верхнюю панель')
+ else nameCapsule.removeAttribute('aria-description')
+ for(const button of [expandChat,$('settings'),$('hubButton'),$('peerAvatar')])button.inert=wide
+}
+// Reflow can change line counts above the viewport. Keep the first visible
+// message at its previous screen position without walking the entire history.
+let wideAnchor
+function toggleWideChat(wide,event){
+ const stick=atEnd(),top=readingArea().top
+ const rows=chatStream.children
+ let lo=0,hi=rows.length
+ while(!stick&&lo<hi){
+  const mid=(lo+hi)>>1
+  if(rows[mid].getBoundingClientRect().bottom<=top)lo=mid+1
+  else hi=mid
+ }
+ if(rows[lo]?.getBoundingClientRect().top<top&&rows[lo+1]?.getBoundingClientRect().top<readingArea().bottom)lo++
+ // A shorter preceding row may become fully visible. Reuse the same
+ // anchor when toggling back without scrolling.
+ const prev=wideAnchor?.row.deref()
+ const anchor=prev?.parentElement===chatStream&&Math.abs(prev.getBoundingClientRect().top-wideAnchor.y)<2?prev:rows[lo]
+ const y=anchor?.getBoundingClientRect().top
+ const atStart=chatStream.scrollTop<=0
+ applyWideChat(wide)
+ syncInsets()
+ if(stick)bottom()
+ else if(atStart)chatStream.scrollTop=0
+ else if(anchor)chatStream.scrollTop+=anchor.getBoundingClientRect().top-y
+ wideAnchor=!stick&&!atStart&&anchor&&typeof WeakRef==="function"?{row:new WeakRef(anchor),y}:null
+ if(!event.detail)(wide?nameCapsule:expandChat).focus({preventScroll:true})
+ set('wideChat',wide).catch(()=>warn('Не удалось запомнить вид чата'))
+}
+for(const button of [expandChat,nameCapsule])button.onmousedown=e=>e.preventDefault()
+expandChat.onclick=e=>toggleWideChat(true,e)
+nameCapsule.onclick=e=>toggleWideChat(false,e)
 let topInset=0,lowerInset=0
 function readingArea(){
  const r=chatStream.getBoundingClientRect()
