@@ -12,6 +12,7 @@
   "dependencies": {
     "@wireapp/proteus": "^9.13.0",
     "esbuild": "^0.28.2",
-    "idb-keyval": "^6.3.0"
+    "idb-keyval": "^6.3.0",
+    "matter-js": "0.20.0"
   }
 }

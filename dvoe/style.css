@@ -43,10 +43,20 @@ main:has(#gate:not([hidden])){height:auto;min-height:100dvh;overflow:visible}
 .clipLabel{font-size:13px;display:inline-block;margin-top:4px}
 .voice{display:flex;gap:12px;align-items:center;font-size:14px;padding:6px 0}
 .voice progress{width:min(33vw,162px);height:7px;accent-color:currentColor}
-#viewer{padding:0;background:#110d1f;border:none;width:100vw;max-width:100vw;height:100dvh;max-height:100dvh}
+#viewer::backdrop{background:rgb(0 0 0 / 32%)}
+#viewer{padding:0;background:transparent;box-shadow:none;border:none;width:100vw;max-width:100vw;height:100dvh;max-height:100dvh}
 #viewerBody{display:grid;place-items:center;height:100%}
-#viewerBody>*{max-width:100%;width:100%;height:auto;max-height:86dvh;object-fit:contain;border-radius:0;aspect-ratio:auto}
-#dismiss{position:absolute;right:15px;top:calc(10px + env(safe-area-inset-top));padding:8px 16px;font-size:24px;z-index:2}
+#viewerBody>*{background:transparent;max-width:100%;width:100%;height:auto;max-height:86dvh;object-fit:contain;border-radius:0;aspect-ratio:auto}
+#viewer #dismiss{
+ right:calc(12px + env(safe-area-inset-right));top:calc(10px + env(safe-area-inset-top));
+ width:44px;height:44px;z-index:2;background-color:#12121270;
+ -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);outline:none
+}
+#viewer #dismiss:focus-visible{outline:2px solid #fffc;outline-offset:2px}
+#dismiss svg{width:20px;height:20px;stroke-linecap:round;stroke-width:1.9;pointer-events:none}
+@media(prefers-reduced-motion:no-preference){
+ #viewer[open],#viewer[open]::backdrop{animation:arrive .16s ease-out}
+}
 #bar{position:relative}#line{padding:12px 2px}
 
 
@@ -67,8 +77,16 @@ main:has(#gate:not([hidden])){height:auto;min-height:100dvh;overflow:visible}
 @keyframes refreshSpin{to{transform:rotate(360deg)}}
 @media(max-width:350px){#refresh{padding:0 6px;font-size:13px}.brand img{width:46px}}
 
-#compose{align-items:flex-end}
-#compose>button{flex:none;min-height:44px}
+#compose{align-items:center;gap:0;padding:2px 4px;border-radius:24px}
+#compose>button{
+ display:grid;place-items:center;flex:none;width:clamp(38px,11.3vw,44px);height:44px;
+ padding:0;border-radius:50%;line-height:1
+}
+#compose>button svg{
+ width:21px;height:21px;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;pointer-events:none
+}
+#compose #send{background:radial-gradient(circle at center,var(--accent) 16px,transparent 17px)}
+#compose #fog{background:transparent;color:white;transition:color .18s,background .18s}
 #draftBox{flex:1 1 0;min-width:0;overflow:clip;padding:11px 0}
 #compose #line{display:block;box-sizing:border-box;width:100%;min-height:22px;max-height:132px;margin:0;padding:0 2px;border:0;border-radius:0;resize:none;color:inherit;font:inherit;line-height:22px;letter-spacing:normal;word-break:normal;white-space:break-spaces;overflow-wrap:anywhere;overflow-x:hidden;overflow-y:auto;scrollbar-width:none;overscroll-behavior-y:contain;touch-action:pan-y;tab-size:2}
 #compose #line::-webkit-scrollbar{display:none}
@@ -136,8 +154,6 @@ input::placeholder,#line::placeholder{color:#eee;opacity:.93}
 #settings svg{fill:currentColor}
 .heart,.heart.chosen,.mine .heart{color:white;background:#24242480;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-radius:18px;box-shadow:none;font-size:16px;line-height:18px;padding:3px 9px}
 .quote,.mine .quote{color:white;background:#ffffff17;border:0;border-radius:10px;box-shadow:none}
-#compose{border-radius:31px;padding:7px;align-items:flex-end}
-#send{width:44px;padding:0;font-size:27px;font-weight:400}
 #compose:focus-within{box-shadow:0 0 0 1px transparent}
 #sessionMenu,#actions,#paper,#options{background:#16161699;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
 #sessionMenu button,#actions button,#paper button{border-radius:24px}
@@ -236,11 +252,10 @@ main:has(#paper[open]) #portrait{visibility:hidden}
 /* Conversation gestures */
 #chat.keyOpen{min-height:0;padding-bottom:0}
 #stream{overflow-x:hidden}
-#stream .msg{transition:translate .34s cubic-bezier(.22,1.48,.45,1)}
-#stream .pulling{transition:none}
-.replyArrow{position:absolute;right:calc(100% + 9px);top:50%;width:32px;height:32px;border-radius:50%;background:#27233177;color:white;display:grid;place-items:center;opacity:0;transform:translateY(-50%) scale(.6);pointer-events:none;transition:opacity .15s,transform .15s}
+#stream .pulling{will-change:translate}
+.replyArrow{position:absolute;left:calc(100% + 9px);top:50%;width:32px;height:32px;border-radius:50%;background:#27233177;color:white;display:grid;place-items:center;opacity:0;transform:translateY(-50%) scale(.6);pointer-events:none;transition:opacity .15s,transform .15s}
 .replyArrow svg{width:19px;height:19px;fill:currentColor;stroke-width:1;stroke-linejoin:round}
-.pulling .replyArrow{opacity:var(--reveal);transform:translateY(-50%) scale(1)}
+.pulling .replyArrow{transition:none;opacity:var(--reveal,0);transform:translateY(-50%) scale(calc(.65 + .35 * var(--reveal,0)))}
 #stream .msg>.quote,#draft{padding:3px 7px;border-radius:6px;line-height:1.13;font-size:12px;margin:0 0 3px}
 #stream .quote b,#draft b{font-size:11px}
 #stream .quote span,#draft span{margin-top:1px}
@@ -324,9 +339,7 @@ main:has(#paper[open]) #portrait{visibility:hidden}
 #record.leaving,#record.leaving *{pointer-events:none}
 #mic svg,#camera svg,#record button svg{pointer-events:none}
 #record #finish,#record #cancel{touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
-#compose #fog{display:grid;place-items:center;flex:none;width:34px;padding:0;background:transparent;color:#ffffffc9;transition:color .18s,background .18s}
-#fog svg{width:20px;height:20px;stroke-linejoin:round;stroke-linecap:round}
-#compose #fog[aria-pressed=true]{color:#ccf2ff;background:#b9daff28}
+#compose #fog[aria-pressed=true]{color:#ccf2ff;background:radial-gradient(circle at center,#b9daff28 16px,transparent 17px)}
 #fog[aria-pressed=true] svg{fill:#98dfff91;filter:drop-shadow(0 0 4px #aee4ff)}
 #stream .msg .mist{position:absolute;inset:0;width:100%;height:100%;border-radius:inherit;touch-action:none;z-index:2;background:transparent;cursor:crosshair}
 #stream .mediaMessage .mist{border-radius:17px}
@@ -445,7 +458,7 @@ dialog.fadeSheet::backdrop{animation:fadeOut .17s forwards}
 #chat header{padding-inline:104px}
 #chat:has(#stream[hidden]) #hubButton,#chat:has(#record:not([hidden])) #toEnd,
 #chat:has(#options:not([hidden])) #toEnd{display:none}
-#hubButton,#toEnd,#viewerJump{
+#hubButton,#toEnd,#viewerJump,#dismiss{
  display:grid;place-items:center;position:absolute;color:#fff;padding:0;border-radius:50%;
  background:linear-gradient(155deg,#ffffff21,#ffffff06 60%,#ffffff14),#10101042;
  box-shadow:inset .5px 1px 1px #fff5,inset 0 -1px 1px #ffffff35,0 4px 14px #0001;
@@ -457,7 +470,7 @@ dialog.fadeSheet::backdrop{animation:fadeOut .17s forwards}
 #toEnd{z-index:1;right:17px;bottom:calc(var(--barH,64px) + 10px);width:44px;height:44px;
  -webkit-backdrop-filter:blur(14px) brightness(.77);backdrop-filter:blur(14px) brightness(.77)}
 #toEnd svg{stroke-width:2.2}
-#hubButton:active,#toEnd:active,#viewerJump:active,#hub button:active{scale:.93}
+#hubButton:active,#toEnd:active,#viewerJump:active,#dismiss:active,#hub button:active{scale:.93}
 #hubButton[aria-expanded=true]{background:#ffffff42}
 @media(max-width:370px){
  #chat header{padding-inline:94px}
@@ -467,8 +480,6 @@ dialog.fadeSheet::backdrop{animation:fadeOut .17s forwards}
  #status{font-size:10px;text-wrap:balance}
 }
 #portrait:not(.dragging){transition-duration:.26s}
-.replyArrow{right:auto;left:calc(100% + 9px)}
-#stream .msg:not(.pulling){transition-duration:.265s}
 #actions #editMessage{background:transparent}
 #actions #editMessage:active{background:#ffffff1a}
 #actions{overflow:auto;overscroll-behavior:contain}
@@ -712,3 +723,71 @@ dialog.fadeSheet::backdrop{animation:fadeOut .17s forwards}
  #chat header.floating #nameCapsule{animation:floatName .24s cubic-bezier(.2,.8,.28,1.16);transition:scale .16s}
  @keyframes floatName{from{transform:translateY(-3px) scale(.93);box-shadow:none}}
 }
+
+/* Screen light stays outside the captured canvas and behind all controls. */
+#record.cameraMode::before,#lens::after{
+ content:'';position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .15s
+}
+#record.cameraMode::before{background:radial-gradient(ellipse at 50% 41%,#ffffff52 15%,#ffffffbd 64%,#fffffff2)}
+#lens::after{border-radius:50%;background:radial-gradient(closest-side,#fff0 50%,#ffffff18 75%,#ffffff82)}
+#record.screenLight::before,.screenLight #lens::after{opacity:1}
+#tools22,#record #recRow{position:relative;z-index:2}
+#record.screenLight #tools22 button,#record.screenLight #recRow{background-color:#19191db8}
+#record.screenLight #finish{background:#544f54da}
+#record.screenLight #cancel{color:white}
+#record #cancel svg,#record.reviewing #cancel span,#record.reviewing #seconds::before{display:none}
+#record.reviewing #cancel svg{display:block}
+#record.reviewing #cancel{width:44px;color:white}
+#record.reviewing #lens canvas{position:absolute;inset:0;width:100%;height:100%;border-radius:50%}
+#record.reviewing #ring{display:none}
+#viewerBody{
+ --navSpace:calc(64px + env(safe-area-inset-bottom));
+ --headSpace:calc(60px + env(safe-area-inset-top));
+ padding:var(--headSpace) 0 var(--navSpace);touch-action:pan-y pinch-zoom;
+ user-select:none;-webkit-user-select:none;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)
+}
+#viewerBody>*{max-height:100%}
+#viewerBody>button{width:auto;padding:12px 18px;font-size:14px;color:#fff;border-radius:24px;background:#191919a6}
+#viewerNav{
+ position:absolute;bottom:calc(10px + env(safe-area-inset-bottom));left:50%;translate:-50% 0;
+ display:flex;align-items:center;padding:0 4px;max-width:96vw;
+ background:linear-gradient(155deg,#fff2,transparent 65%),#1212128a;
+ backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+ box-shadow:inset 0 1px 1px #fff5,inset 0 -1px 1px #fff2,0 3px 14px #0002;
+ border-radius:28px;color:white
+}
+#viewerNav button{display:grid;place-items:center;background:transparent;color:inherit;width:min(44px,14vw);height:44px;padding:0;border-radius:50%;touch-action:manipulation}
+#viewerNav button:disabled{opacity:.3}
+#viewerNav button:enabled:active{background:#ffffff1a;scale:.92}
+#viewerNav svg{width:19px;height:19px;stroke-linecap:round;stroke-linejoin:round}
+#viewerCount{min-width:76px;text-align:center;white-space:nowrap;font-size:13px;font-weight:500;font-variant-numeric:tabular-nums}
+#viewerBody>.viewerLoading{width:24px;height:24px;border:2px solid #fff4;border-top-color:white;border-radius:50%;animation:refreshSpin .8s linear infinite}
+
+/* The actual conversation stays mounted behind the local play surface. */
+#chat.playingGame #stream{visibility:hidden;overflow:hidden}
+#chat.playingGame :is(#pinned,#answer,#toEnd,#attach,#mic,#camera,#fog){display:none}
+#chat.playingGame #nameCapsule{pointer-events:none}
+#chat.playingGame #compose{padding-left:16px}
+#chat.playingGame #send{display:grid!important}
+#chat.playingGame #send[hidden]{opacity:.45}
+.playBoard{
+ position:absolute;z-index:1;inset:calc(var(--headerH,66px) + 2px) 2px var(--barH,64px);
+ touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overflow:hidden
+}
+.fallPiece{position:absolute;top:0;left:0;touch-action:none;cursor:grab;will-change:transform}
+.fallPiece.held{cursor:grabbing;z-index:1}
+#chat .fallPiece>.msg{
+ width:100%;height:100%;max-width:none;overflow:hidden;margin:0;pointer-events:none;
+ box-shadow:inset 0 1px 1px #ffffff38,0 4px 10px #0002
+}
+#chat .fallPiece.held>.msg{box-shadow:inset 0 1px 1px #ffffff60,0 8px 18px #0004}
+#chat .fallPiece>.msg:is(.mediaMessage,.circleMessage,.voiceMessage){
+ padding:0;background:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;border-radius:0
+}
+.fallPiece .msg.fogged{background:#ffffff1a}
+.fallPiece .msg>.quote{margin:0 0 3px;padding:3px 7px;font-size:12px}
+.fallPiece .msg>.attachment,.fallPiece .round{max-width:100%;max-height:100%}
+.fallPiece.rolling,.fallPiece.rolling>.msg{clip-path:circle(50%)}
+.fallPiece.rolling .round{width:100%;height:100%;background:#202020}
+.fallPiece .recordingInfo>.heart{position:relative;inset:auto}
+.fallPiece .msg.voiceMessage{line-height:1}

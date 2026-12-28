@@ -42,7 +42,7 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 41')
+ updateNote('Приложение обновлено · версия 42')
  history.replaceState(null,'',location.pathname)
 }
 // The relay token is short-lived. A 401 must not tear down the page, a draft
@@ -345,6 +345,7 @@ async function login(saved){
   $('who').textContent=displayName(state.peerName)
   $('pair').hidden=true;$('stream').hidden=$('bar').hidden=false
   syncInsets();bottom()
+  if(state.playMode?.on)scheduleGame()
   $('status').textContent=token?'Подключаемся…':'Нет связи · отправим позже'
  }
  if(unreadable)warn('Не удалось прочитать часть истории. Записи сохранены на устройстве.')
@@ -469,7 +470,7 @@ const kinds={video:'Видеокружок',audio:'Голосовое сообщ
 let target=null,typingUntil=0,beatTime=0,lastTyping=false,viewURL=null
 function beat(force=false){
  if(!active||!token||document.hidden)return
- const now=Date.now(),typing=!!rec||typingUntil>now
+ const now=Date.now(),typing=(!!rec&&!$('record').classList.contains('reviewing'))||typingUntil>now
  if(!force&&typing===lastTyping&&now-beatTime<(typing?3000:6000))return
  lastTyping=typing;beatTime=now
  awaySent=false
@@ -533,7 +534,17 @@ function replyTo(id){
  if(target){$('answer').animate([{opacity:0,translate:'0 9px'},{opacity:1,translate:'0 -2px',offset:.72},{translate:'0 0'}],{duration:245});quote($('draft'),id);$('line').focus({preventScroll:true})}
  else $('draft').replaceChildren()
 }
-$('cancelReply').onclick=()=>replyTo(null)
+// A fast swipe can suppress the next synthesized click on touch screens.
+const cancelReply=$('cancelReply')
+cancelReply.onpointerup=e=>{
+ if(e.pointerType!=='touch'||!e.isPrimary)return
+ const r=cancelReply.getBoundingClientRect()
+ if(e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom){
+  consumeControlTap=true
+  replyTo(null)
+ }
+}
+cancelReply.onclick=()=>replyTo(null)
 function drawHeart(id){
  const e=$(id);if(!e)return
  const r=state.hearts?.[id]||{}
@@ -574,7 +585,7 @@ function linkify(el,str){
 const visibleRounds=new Set()
 let watching=null,playingVoice=null,playEpoch=0
 function previewRound(v){
- if(v.hasAttribute('src')&&v.isConnected&&v.paused&&!rec&&!document.hidden&&!watching&&!playingVoice&&!$('viewer').open&&!hub.open&&visibleRounds.has(v))v.play().catch(()=>{})
+ if(!game&&v.hasAttribute('src')&&v.isConnected&&v.paused&&!rec&&!document.hidden&&!watching&&!playingVoice&&!$('viewer').open&&!hub.open&&visibleRounds.has(v))v.play().catch(()=>{})
 }
 function resumeRounds(){
  if(rec||document.hidden||watching)return
@@ -618,26 +629,144 @@ function quiet(except){
  if(watching&&watching!==except)shrink(watching)
  if(playingVoice&&playingVoice!==except){playingVoice.pause();playingVoice=null}
 }
-let viewerUrl
+const viewer=$('viewer'),viewerBody=$('viewerBody'),viewerNav=$('viewerNav')
+let viewerUrl,viewerRun=0,viewerItems=[],viewerIndex=-1,viewerDrag=null
+function galleryItems(){
+ const now=Date.now()
+ return Array.from(messages.values()).filter(m=>isHubMedia(m.kind)&&(!m.expiry||m.expiry>now)).sort((a,b)=>a.time-b.time)
+}
+function updateViewerCount(){
+ $('viewerCount').textContent=(viewerIndex+1)+' из '+viewerItems.length
+ for(const button of viewerNav.querySelectorAll('button')){
+  button.disabled=button.dataset.step<0?viewerIndex===0:viewerIndex===viewerItems.length-1
+ }
+}
+function refreshViewer(){
+ if(!viewer.open)return
+ viewerItems=galleryItems()
+ viewerIndex=viewerItems.findIndex(m=>m.id===viewer.dataset.id)
+ if(viewerIndex<0){viewer.close();return}
+ updateViewerCount()
+ if(viewerBody.querySelector('.sealedPhoto')&&!concealed(viewerItems[viewerIndex]))displayItem(viewerIndex)
+}
+function clearViewerMedia(){
+ viewerBody.querySelector('video')?.pause()
+ viewerBody.replaceChildren()
+ if(viewerUrl){URL.revokeObjectURL(viewerUrl);viewerUrl=null}
+}
+async function displayItem(index,blob){
+ const m=viewerItems[index]
+ if(!m||!viewer.open)return
+ const run=++viewerRun,dir=Math.sign(index-viewerIndex)
+ viewerIndex=index
+ viewer.dataset.id=m.id
+ viewerDrag=null
+ clearViewerMedia()
+ updateViewerCount()
+ // Count sealed photos too, but never decode them before the wipe.
+ if(concealed(m)){
+  const sealed=node('button','sealedPhoto','Запотевшее фото · Перейти в чат')
+  sealed.onclick=()=>jumpFromHub(m.id)
+  viewerBody.append(sealed)
+  return
+ }
+ const current=()=>run===viewerRun&&viewer.open&&messages.has(m.id)
+ function failed(){
+  if(!current())return
+  clearViewerMedia()
+  const retry=node('button','retryMedia','Загрузить ещё раз')
+  retry.onclick=()=>displayItem(viewerIndex)
+  viewerBody.append(retry)
+ }
+ try{
+  if(!blob&&!m.url){
+   viewerBody.append(node('span','viewerLoading'))
+   blob=await attachmentBlob(m)
+  }
+  if(!current())return
+  if(blob)viewerUrl=URL.createObjectURL(blob)
+  const media=node(m.kind==='photo'?'img':'video')
+  media.draggable=false
+  if(m.kind==='clip'){media.controls=true;media.playsInline=true;media.autoplay=true}
+  else media.alt='Фото'
+  media.onerror=failed
+  media.src=viewerUrl||m.url
+  viewerBody.replaceChildren(media)
+  if(dir&&!reduceReplyMotion.matches)media.animate([{translate:dir*40+'px',opacity:.45},{translate:'0px',opacity:1}],{duration:185,easing:'ease-out'})
+ }catch{failed()}
+}
 function inspect(m,blob){
- if(!messages.has(m.id)||concealed(m)||(!blob&&!m.url)||$('viewer').open||rec||actions.open)return
- if(blob)viewerUrl=URL.createObjectURL(blob)
+ if(game||!messages.has(m.id)||concealed(m)||viewer.open||rec||actions.open)return
+ viewerItems=galleryItems()
+ viewerIndex=viewerItems.findIndex(item=>item.id===m.id)
+ if(viewerIndex<0)return
  $('viewerJump').hidden=!blob
  quiet();playEpoch++
  for(const v of visibleRounds)v.pause()
- const media=node(m.kind==='photo'?'img':'video')
- media.src=viewerUrl||m.url
- media.classList.toggle('roundView',m.kind==='video')
- if(m.kind!=='photo'){media.controls=true;media.playsInline=true;media.autoplay=true}
- $('viewerBody').replaceChildren(media)
- $('viewer').dataset.id=m.id
- $('viewer').showModal()
+ viewer.showModal()
+ displayItem(viewerIndex,blob)
 }
-$('dismiss').onclick=()=>$('viewer').close()
-$('viewer').onclose=()=>{
- $('viewerBody').querySelector('video')?.pause()
- $('viewerBody').replaceChildren()
- if(viewerUrl){URL.revokeObjectURL(viewerUrl);viewerUrl=null}
+function stepViewer(step){
+ const next=Math.abs(step)===2?(step<0?0:viewerItems.length-1):viewerIndex+step
+ if(next!==viewerIndex&&viewerItems[next])displayItem(next)
+}
+viewerNav.onclick=e=>{
+ const button=e.target.closest('button')
+ if(button&&!button.disabled)stepViewer(Number(button.dataset.step))
+}
+viewer.onkeydown=e=>{
+ if(e.target.tagName==='VIDEO'||e.altKey||e.ctrlKey||e.metaKey)return
+ const step={ArrowLeft:-1,ArrowRight:1,Home:-2,End:2}[e.key]
+ if(step){e.preventDefault();stepViewer(step)}
+}
+let blockMediaClick=false
+viewerBody.onpointerdown=e=>{
+ blockMediaClick=false
+ if(!e.isPrimary){resetViewerDrag();return}
+ if(e.button!==0||e.target.closest('button')||window.visualViewport?.scale>1)return
+ if(e.target.tagName==='VIDEO'&&e.clientY>e.target.getBoundingClientRect().bottom-60)return
+ viewerDrag={id:e.pointerId,x:e.clientX,y:e.clientY,time:e.timeStamp}
+ if(e.pointerType==='mouse'&&e.target.tagName!=='VIDEO')viewerBody.setPointerCapture(e.pointerId)
+}
+function resetViewerDrag(){
+ viewerDrag=null
+ viewerBody.style.translate=''
+}
+viewerBody.onpointermove=e=>{
+ const g=viewerDrag
+ if(!g||e.pointerId!==g.id)return
+ const dx=e.clientX-g.x,dy=Math.abs(e.clientY-g.y)
+ if(!g.active){
+  if(Math.abs(dx)<8||Math.abs(dx)<dy*1.3)return
+  g.active=blockMediaClick=true
+  try{viewerBody.setPointerCapture(g.id)}catch{}
+ }
+ const edge=!viewerItems[viewerIndex-Math.sign(dx)]
+ viewerBody.style.translate=Math.max(-120,Math.min(120,dx*(edge ? .14 : .72)))+'px'
+}
+viewerBody.onpointerup=e=>{
+ const g=viewerDrag
+ if(!g||g.id!==e.pointerId)return
+ const dx=e.clientX-g.x,dy=Math.abs(e.clientY-g.y),offset=viewerBody.style.translate
+ resetViewerDrag()
+ const step=-Math.sign(dx)
+ if(Math.abs(dx)>= (e.timeStamp-g.time<160?25:48)&&Math.abs(dx)>dy*1.3){
+  blockMediaClick=true
+  if(viewerItems[viewerIndex+step]){stepViewer(step);return}
+ }
+ if(offset&&!reduceReplyMotion.matches)viewerBody.animate([{translate:offset},{translate:'0px'}],{duration:160,easing:'ease-out'})
+}
+viewerBody.onpointercancel=viewerBody.onlostpointercapture=e=>{
+ if(viewerDrag?.id===e.pointerId&&e.target===viewerBody||e.type==='pointercancel')resetViewerDrag()
+}
+viewerBody.addEventListener('click',e=>{
+ if(blockMediaClick&&e.detail){e.preventDefault();e.stopPropagation()}
+},true)
+$('dismiss').onclick=()=>viewer.close()
+viewer.onclose=()=>{
+ if(viewer.open)return
+ viewerRun++;viewerItems=[];viewerIndex=-1
+ resetViewerDrag();clearViewerMedia()
  resumeRounds()
 }
 const actions=$('actions')
@@ -659,7 +788,7 @@ function acceptPin(x,by){
 $('pinJump').onclick=()=>jump(state.fixed.ref)
 $('unpin').onclick=()=>pinTo('')
 function openActions(id){
- if(!messages.has(id)||actions.open)return
+ if(game||!messages.has(id)||actions.open)return
  actions.dataset.id=id
  const m=messages.get(id)
  $('copyMessage').hidden=m.kind!=='text'||concealed(m)
@@ -780,6 +909,7 @@ function removeMessage(id){
   if(m.file&&!m.mine)api('drop',{received:true,id:m.file.id}).catch(()=>{})
  }
  if(m.url)URL.revokeObjectURL(m.url)
+ game?.remove?.(id)
  messages.delete(id);expiring.delete(id);el?.unmist?.();el?.remove()
  if(state.hearts)delete state.hearts[id]
  scheduleEnd();updateQuotes(id,m)
@@ -825,11 +955,56 @@ async function changeMessage(op,id,value,mine){
  updateQuotes(id)
  if(stick)bottom()
 }
+const reduceReplyMotion=matchMedia('(prefers-reduced-motion: reduce)')
 function gestures(el,m,single){
  let down,timer,last=0,delay,handled=false,suppressZoom=false,drag=false
- function reset(){
+ let offset=0,rebound,arrowMotion
+ const arrow=el.querySelector('.replyArrow')
+ const threshold=44
+ function reset(reply=false){
   if(!drag)return
-  drag=false;el.classList.remove('pulling');el.style.translate=''
+  drag=false
+  el.classList.remove('pulling')
+  el.style.translate=''
+  arrow.style.removeProperty('--reveal')
+  const start=offset
+  offset=0
+  if(reduceReplyMotion.matches||(!start&&!reply))return
+  // A fast flick may finish before the browser paints even one move.
+  const peak=reply?Math.max(start,threshold):start
+  const frames=[{translate:-start+'px',easing:'ease-out'}]
+  if(peak>start)frames.push({translate:-peak+'px',offset:.23,easing:'ease-out'})
+  frames.push({translate:Math.min(3,peak*.06)+'px',offset:.76,easing:'ease-in-out'},{translate:'0px'})
+  const duration=reply?250:185
+  rebound=el.animate(frames,{duration})
+  if(reply)arrowMotion=arrow.animate([
+   {opacity:Math.min(1,start/threshold),transform:'translateY(-50%) scale('+(.65+.35*Math.min(1,start/threshold))+')'},
+   {opacity:1,transform:'translateY(-50%) scale(1.05)',offset:.22},
+   {opacity:0,transform:'translateY(-50%) scale(.65)'}
+  ],{duration:190,easing:'ease-out'})
+ }
+ function cancelGesture(){
+  clearTimeout(timer);down=null;last=0;suppressZoom=false;reset()
+ }
+ function track(e){
+  const dx=down.x-e.clientX,dy=Math.abs(e.clientY-down.y)
+  if(!drag&&Math.hypot(dx,dy)<6)return
+  clearTimeout(timer);clearTimeout(delay);last=0;suppressLink=true
+  if(!drag){
+   if(dy>Math.abs(dx)&&dy>=9||dx<=-9){down=null;return}
+   if(dx<6||dx<dy*1.2)return
+   drag=true
+   rebound?.cancel();arrowMotion?.cancel()
+   el.classList.add('pulling')
+   if(e.type==='pointermove'&&!el.hasPointerCapture(e.pointerId)){
+    try{el.setPointerCapture(e.pointerId)}catch{}
+   }
+  }
+  if(e.type!=='pointermove')return
+  // Track the finger directly, then progressively resist over-pulling.
+  offset=dx>threshold?threshold+32*(1-Math.exp((threshold-dx)/32)):Math.max(0,dx)
+  el.style.translate=-offset+'px'
+  arrow.style.setProperty('--reveal',Math.min(1,offset/threshold))
  }
 
  // A reaction is handled on pointerup. Cancel the matching native double tap
@@ -842,38 +1017,44 @@ function gestures(el,m,single){
  // Keep a short tap on a URL native, including links that fill the bubble.
  let suppressLink=false
  el.addEventListener('click',e=>{
-  if(suppressLink&&e.detail&&e.target.closest('a')){e.preventDefault();suppressLink=false}
+  if(suppressLink&&e.detail&&e.target.closest('a,.quote')){e.preventDefault();suppressLink=false}
  },true)
- el.oncontextmenu=e=>{if(!e.target.closest('button')){e.preventDefault();clearTimeout(timer);handled=true;openActions(m.id)}}
+ el.oncontextmenu=e=>{
+  if(e.target.closest('button'))return
+  e.preventDefault();clearTimeout(timer)
+  if(handled||drag||suppressLink)return
+  handled=true;openActions(m.id)
+ }
  el.onpointerdown=e=>{
- suppressZoom=false
- if(!e.isPrimary){reset();clearTimeout(timer);down=null;last=0;return}
- suppressLink=false
- if(edgeGesture?.id===e.pointerId||e.target.closest('button'))return
- if(!e.target.closest('a')&&el.hasPointerCapture&&!el.hasPointerCapture(e.pointerId)&&e.pointerType==='mouse')el.setPointerCapture(e.pointerId)
- handled=false;down=[e.clientX,e.clientY]
- timer=setTimeout(()=>{handled=true;suppressLink=true;openActions(m.id)},500)
+  suppressZoom=false
+  if(!e.isPrimary){cancelGesture();return}
+  suppressLink=false
+  if(e.button!==0||edgeGesture?.id===e.pointerId||e.target.closest('button:not(.quote)'))return
+  const quoteTap=!!e.target.closest('.quote')
+  if(!e.target.closest('a,button')&&e.pointerType==='mouse')el.setPointerCapture(e.pointerId)
+  handled=false
+  down={id:e.pointerId,x:e.clientX,y:e.clientY,time:e.timeStamp,quoteTap}
+  if(!quoteTap)timer=setTimeout(()=>{handled=true;suppressLink=true;openActions(m.id)},500)
  }
  el.onpointermove=e=>{
- if(!down)return
- const dx=down[0]-e.clientX,dy=e.clientY-down[1]
- if(handled)return
- if(Math.hypot(dx,dy)>9){clearTimeout(timer);clearTimeout(delay);last=0;suppressLink=true}
- if(!drag&&Math.abs(dy)>12&&Math.abs(dy)>Math.abs(dx)){down=null;return}
- if(!drag&&dx>9&&dx>Math.abs(dy)*1.3){drag=true;el.classList.add('pulling')}
- if(drag){
-  el.style.translate=-Math.max(0,Math.min(84,dx>55?55+(dx-55)*.22:dx))+'px'
-  el.style.setProperty('--reveal',Math.min(1,Math.max(0,dx/48)))
+  if(down?.id===e.pointerId&&!handled)track(e)
  }
- }
- el.onpointercancel=()=>{reset();clearTimeout(timer);down=null;last=0;suppressZoom=false}
+ el.onpointercancel=e=>{if(down?.id===e.pointerId)cancelGesture()}
+ el.onlostpointercapture=e=>{if(e.target===el&&down?.id===e.pointerId)cancelGesture()}
  el.onpointerup=e=>{
- clearTimeout(timer)
- const pulled=drag;reset()
- if(!down||handled)return
- const dx=down[0]-e.clientX,dy=e.clientY-down[1];down=null
- if(pulled&&dx>=48){replyTo(m.id);return}
- if(pulled||Math.hypot(dx,dy)>12||e.target.closest('a'))return
+  if(down?.id!==e.pointerId)return
+  clearTimeout(timer)
+  if(handled){down=null;return}
+  track(e)
+  if(!down)return
+  const dx=down.x-e.clientX,dy=Math.abs(e.clientY-down.y),elapsed=e.timeStamp-down.time
+  const pulled=drag,quoteTap=down.quoteTap
+  const flick=dx>=24&&elapsed<=145&&dx>=dy*1.5
+  const reply=pulled&&(dx>=threshold||flick)
+  down=null
+  reset(reply)
+  if(reply){suppressZoom=e.pointerType==='touch';replyTo(m.id);return}
+  if(pulled||quoteTap||suppressLink||e.target.closest('a'))return
  const now=Date.now()
  if(now-last<330){
   suppressZoom=e.pointerType==='touch';clearTimeout(delay);last=0
@@ -1604,7 +1785,7 @@ function scheduleEnd(){
 }
 chatStream.addEventListener('scroll',scheduleEnd,{passive:true})
 for(const type of ['pointerdown','wheel'])chatStream.addEventListener(type,()=>{navigationRun++},{passive:true})
-function bottom(){chatStream.scrollTop=chatStream.scrollHeight;scheduleEnd()}
+function bottom(){if(game)return;chatStream.scrollTop=chatStream.scrollHeight;scheduleEnd()}
 endButton.onmousedown=e=>e.preventDefault()
 endButton.onclick=()=>{
  const run=++navigationRun
@@ -1663,6 +1844,7 @@ async function queue(kind,value='',mime='',fog=false,reply=null,durationMs){
  m.target=value;m.on=!state.hearts?.[value]?.me;m.expiry=messages.get(value).expiry
  }else if(reply&&messages.has(reply))m.reply=reply
  const body=b64(Session.encrypt(session,enc.encode(JSON.stringify(m))).serialise())
+ if(kind==='hello'&&value?.playMode)acceptGame(value.playMode,slot)
  if(kind==='hello'&&value?.fixed)acceptPin(value.fixed,slot)
  if(kind==='hello'&&value?.card)state.myCard=value.card
  state.out.push({id:m.id,body,expiry:m.expiry,alert:!control&&!['hello','heart'].includes(kind)})
@@ -1687,6 +1869,13 @@ async function receive(item){
  unpackDocument(m)
  session=next;state.pre=null;state.seen.push(item.id);state.seen=state.seen.slice(-512)
  if(m.kind==='heart')updateHeart(m,false)
+ if(m.kind==='hello'&&m.value?.playMode){
+  acceptGame(m.value.playMode,3-slot)
+  await commit();scheduleGame();return
+ }
+ if(m.kind==='hello'&&m.value?.toss){
+  await commit();incomingThrow(m.value.toss,m.time);return
+ }
  if(m.kind==='hello'&&m.value?.wipe)acceptWipe(m.value.wipe,true)
  if(m.kind==='hello'&&m.value?.fixed)acceptPin(m.value.fixed,3-slot)
  if(m.kind==='hello'&&m.value?.card&&validCard(m.value.card)){
@@ -1896,9 +2085,9 @@ new ResizeObserver(([entry])=>{
  const w=entry.contentRect.width
  if(w!==draftWidth){draftWidth=w;requestAnimationFrame(fitDraft)}
 }).observe($('draftBox'))
-$('line').oninput=()=>{typingUntil=$('line').value.trim()?Date.now()+4500:0;beat();$('send').hidden=!$('line').value.trim();$('mic').hidden=$('camera').hidden=!$('send').hidden;fitDraft()}
+$('line').oninput=()=>{typingUntil=!game&&$('line').value.trim()?Date.now()+4500:0;beat();$('send').hidden=!$('line').value.trim();$('mic').hidden=$('camera').hidden=!$('send').hidden;fitDraft()}
 $('compose').onsubmit=async e=>{
- e.preventDefault();const v=$('line').value.trim();if(!v)return
+ e.preventDefault();const v=$('line').value.trim();if(!v||playCommand(v))return
  // Dismiss the iOS keyboard within the send gesture, before any async work.
  $('line').blur()
  $('line').value='';$('line').oninput()
@@ -1909,6 +2098,273 @@ $('compose').onsubmit=async e=>{
   warn(err)
  }
 }
+// Only the switch is durable. Physics runs on temporary copies in a separate layer.
+let game=null,gameBusy=false,gameTimer,gameLoading=false,lastThrow=-Infinity
+function acceptGame(x,by){
+ if(!x||x.by!==by||typeof x.on!=='boolean'||!Number.isSafeInteger(x.n)||x.n<1||x.n>1e12)return
+ const prev=state.playMode
+ // A simultaneous exit wins, then use the same device order on both sides.
+ if(prev&&(x.n<prev.n||x.n===prev.n&&(x.on!==prev.on?x.on:x.by<=prev.by)))return
+ state.playMode={on:x.on,n:x.n,by}
+}
+function scheduleGame(delay=0){
+ clearTimeout(gameTimer)
+ gameTimer=setTimeout(reconcileGame,delay)
+}
+async function setGame(on){
+ if(gameBusy||!session||!active)return
+ gameBusy=true
+ try{
+  await writeLocal(async()=>{
+   if(!!state.playMode?.on===on)return
+   if(peerChanged||(!token&&!reconnect)){
+    if(on)throw Error('Нет связи для запуска игры')
+    state.playMode={n:state.playMode.n+1,on:false,by:slot}
+    await commit()
+    warn('Режим выключен здесь. Нет связи с собеседником.')
+    return
+   }
+   await queue('hello',{playMode:{n:(state.playMode?.n||0)+1,on,by:slot}})
+  })
+  drain()
+ }catch(err){warn(err)}
+ finally{gameBusy=false;scheduleGame()}
+}
+function playCommand(text){
+ const word=text.toLowerCase(),playing=game||gameBusy||state?.playMode?.on
+ if(!playing&&word!=='vzlom')return false
+ if(word!=='vzlom'&&word!=='love')return true
+ if(!session||!active||rec||gameBusy)return true
+ const line=$('line')
+ line.value='';line.oninput()
+ if(word==='vzlom'&&!playing)setGame(true)
+ if(word==='love'&&playing)setGame(false)
+ return true
+}
+function transmitThrow(id,x,y,vx,vy){
+ if(!game||gameBusy||!token||!canExchange||peerChanged||document.hidden||state.out.length||performance.now()-lastThrow<240)return
+ lastThrow=performance.now()
+ const {n,by}=state.playMode
+ const toss={n,by,id,x,y,vx,vy}
+ // Skip optional motion if a real message is waiting. Never modify a queued packet.
+ writeLocal(async()=>{
+  if(game&&state.playMode?.on&&state.playMode.n===n&&state.playMode.by===by&&!state.out.length&&token&&canExchange)
+   await queue('hello',{toss})
+ }).then(()=>drain()).catch(()=>{})
+}
+function incomingThrow(t,at){
+ if(!game||!state.playMode?.on||document.hidden||t?.n!==state.playMode.n||t.by!==state.playMode.by||
+    typeof t.id!=='string'||!Number.isFinite(at)||Math.abs(Date.now()-at)>8000||
+    ![t.x,t.y,t.vx,t.vy].every(Number.isFinite)||t.x<0||t.x>1||t.y<0||t.y>1)return
+ const current=game
+ requestAnimationFrame(()=>{if(game===current)current.toss?.(t)})
+}
+function visiblePieces(){
+ const {top,bottom}=readingArea(),rows=chatStream.children,items=[]
+ let lo=0,hi=rows.length
+ while(lo<hi){
+  const mid=(lo+hi)>>1
+  if(rows[mid].getBoundingClientRect().top<bottom)lo=mid+1
+  else hi=mid
+ }
+ for(let i=lo-1;i>=0&&items.length<15;i--){
+  const el=rows[i],round=el.classList.contains('circleMessage')
+  const r=(round?el.querySelector('.round'):el).getBoundingClientRect()
+  if(r.bottom<=top)break
+  if(!el.matches('.msg')||!r.width||!r.height)continue
+  const piece=node('div','fallPiece'),copy=el.cloneNode(true)
+  piece.append(copy)
+  copy.removeAttribute('id');copy.inert=true
+  copy.classList.remove('pulling','watching','lit')
+  copy.removeAttribute('style')
+  copy.style.fontSize=getComputedStyle(el).fontSize
+  if(el.classList.contains('fogged')){
+   // Never copy the clear content of a sealed image or message into the scene.
+   copy.replaceChildren()
+  }else{
+   copy.querySelectorAll('audio,.replyArrow').forEach(n=>n.remove())
+   if(round)copy.querySelectorAll('.quote,.recordingInfo').forEach(n=>n.remove())
+   const source=el.querySelector('video'),v=copy.querySelector('video')
+   if(v){
+    const still=node('canvas',v.className),box=source.getBoundingClientRect()
+    still.width=Math.max(1,Math.round(box.width));still.height=Math.max(1,Math.round(box.height))
+    if(source.readyState>=2)try{still.getContext('2d').drawImage(source,0,0,still.width,still.height)}catch{}
+    v.replaceWith(still)
+   }
+  }
+  piece.style.width=r.width+'px';piece.style.height=r.height+'px'
+  if(round)piece.classList.add('rolling')
+  items.push({el,piece,r,round})
+ }
+ return items.reverse()
+}
+function restoreChat(){
+ const g=game
+ if(!g)return
+ game=null
+ g.stop?.()
+ g.board.remove()
+ chat.classList.remove('playingGame')
+ chatStream.inert=chatHeader.inert=false
+ applyWideChat(g.wide)
+ const line=$('line')
+ line.blur();line.value=g.draft
+ line.setSelectionRange(g.start,g.end)
+ line.oninput();syncInsets()
+ if(g.endOfChat)bottom()
+ else if(g.anchor?.el.isConnected)chatStream.scrollTop+=g.anchor.el.getBoundingClientRect().top-g.anchor.r.top
+ else chatStream.scrollTop=g.scroll
+ if(!reduceReplyMotion.matches){
+  for(const item of g.items){
+   if(!item.el.isConnected||!item.body)continue
+   const dest=item.el.getBoundingClientRect(),pos=item.body.position
+   item.el.animate([{transform:'translate('+(g.left+pos.x-dest.left-dest.width/2)+'px,'+(g.top+pos.y-dest.top-dest.height/2)+'px) rotate('+item.body.angle+'rad) scale('+g.scale+')'},{transform:'none'}],{duration:420,easing:'cubic-bezier(.22,.85,.25,1.08)'})
+  }
+ }
+ resumeRounds();scheduleEnd()
+}
+function gameFailure(e){
+ console.error('Game stopped',e)
+ restoreChat()
+ if(state?.playMode?.on)setGame(false)
+}
+async function reconcileGame(){
+ if(!active||!session)return
+ if(!state.playMode?.on){restoreChat();return}
+ if(game||gameLoading)return
+ if(document.hidden||rec||chatStream.hidden||!portrait.hidden||!attachments.hidden||choosing||document.querySelector('dialog[open]')){
+  scheduleGame(350);return
+ }
+ gameLoading=true
+ try{
+  const {default:physics}=await import('matter-js')
+  if(!active||!state.playMode?.on||game)return
+  const items=visiblePieces(),board=node('div','playBoard'),line=$('line')
+  game={items,board,wide:chatHeader.classList.contains('floating'),draft:line.value,start:line.selectionStart,end:line.selectionEnd,
+   scroll:chatStream.scrollTop,endOfChat:atEnd(),anchor:items[0]}
+  navigationRun++;playEpoch++;quiet()
+  for(const v of visibleRounds)v.pause()
+  line.blur();line.value='';line.oninput()
+  chatStream.inert=chatHeader.inert=true
+  chat.classList.add('playingGame')
+  applyWideChat(true)
+  board.setAttribute('aria-hidden','true')
+  board.append(...items.map(i=>i.piece));chat.append(board)
+  syncInsets()
+  runPhysics(game,physics)
+ }catch(e){gameFailure(e)}
+ finally{gameLoading=false}
+}
+function runPhysics(g,{Engine,Composite,Body,Bodies,Constraint,Sleeping}){
+ const {items,board}=g
+ const engine=Engine.create({enableSleeping:true,positionIterations:9,velocityIterations:6})
+ const world=engine.world
+ const clamp=(n,min,max)=>Math.max(min,Math.min(max,n))
+ let width,height,walls=[],drag,frame,last=0,acc=0
+ function release(send=false){
+  if(!drag)return
+  const {item,joint}=drag,b=item.body
+  Composite.remove(world,joint)
+  item.piece.classList.remove('held')
+  drag=null
+  if(send)transmitThrow(item.el.id,clamp(b.position.x/width,0,1),clamp(b.position.y/height,0,1),b.velocity.x/width,b.velocity.y/height)
+ }
+ function resize(){
+  const rect=board.getBoundingClientRect()
+  if(!rect.width||!rect.height)return
+  g.left=rect.left;g.top=rect.top
+  if(width===rect.width&&height===rect.height)return
+  release()
+  const oldW=width,oldH=height,oldScale=g.scale
+  width=rect.width;height=rect.height
+  const area=items.reduce((sum,i)=>sum+i.r.width*i.r.height,0)
+  g.scale=Math.min(.94,Math.sqrt(.59*width*height/Math.max(1,area)),...items.map(({r,round})=>.92*Math.min(width,height)/(round?r.width:Math.hypot(r.width,r.height))))
+  for(const wall of walls)Composite.remove(world,wall)
+  const wall=(x,y,w,h)=>Bodies.rectangle(x,y,w,h,{isStatic:true,friction:.5})
+  walls=[wall(-60,height/2,120,height+240),wall(width+60,height/2,120,height+240),wall(width/2,-60,width,120),wall(width/2,height+60,width,120)]
+  Composite.add(world,walls)
+  items.forEach((item,i)=>{
+   const {r}=item,w=r.width*g.scale,h=r.height*g.scale
+   if(!item.body){
+    const x=clamp(r.left+r.width/2-rect.left,w/2,width-w/2),y=clamp(r.top+r.height/2-rect.top,h/2,height-h/2)
+    item.body=item.round?Bodies.circle(x,y,w/2,{restitution:.48,friction:.3,frictionAir:.008},36):Bodies.rectangle(x,y,w,h,{chamfer:{radius:Math.min(12,h/4,w/4)},restitution:.34,friction:.44,frictionAir:.012})
+    Body.setVelocity(item.body,{x:i%2?1.4:-1.4,y:0})
+    Body.setAngularVelocity(item.body,(i%2?1:-1)*.025)
+    Composite.add(world,item.body)
+   }else{
+    const b=item.body
+    Body.scale(b,g.scale/oldScale,g.scale/oldScale)
+    Body.setPosition(b,{x:b.position.x*width/oldW,y:b.position.y*height/oldH})
+    Sleeping.set(b,false)
+   }
+  })
+  paint();wake()
+ }
+ function paint(){
+  for(const {body:b,piece,r,round} of items){
+   // The collision hull has rounded corners. Keep even the outermost
+   // rotated corner above the input bar when the keyboard moves the floor.
+   const halfH=round?r.height*g.scale/2:(Math.abs(Math.sin(b.angle))*r.width+Math.abs(Math.cos(b.angle))*r.height)*g.scale/2
+   const y=clamp(b.position.y,halfH,height-halfH)
+   piece.style.transform='translate3d('+(b.position.x-r.width/2)+'px,'+(y-r.height/2)+'px,0) rotate('+b.angle+'rad) scale('+g.scale+')'
+  }
+ }
+ function wake(){if(!frame)frame=requestAnimationFrame(loop)}
+ function loop(time){
+  frame=0
+  if(game!==g)return
+  try{
+   acc+=Math.min(50,last?time-last:17);last=time
+   while(acc>=1000/120){
+    for(const {body:b} of items){
+     if(b.speed>23)Body.setSpeed(b,23)
+     if(Math.abs(b.angularVelocity)>.22)Body.setAngularVelocity(b,Math.sign(b.angularVelocity)*.22)
+    }
+    Engine.update(engine,1000/120);acc-=1000/120
+   }
+   paint()
+   if(drag||items.some(i=>!i.body.isSleeping))wake()
+   else last=0
+  }catch(e){gameFailure(e)}
+ }
+ function point(e){return {x:clamp(e.clientX-g.left,0,width),y:clamp(e.clientY-g.top,0,height)}}
+ board.onpointerdown=e=>{
+  if(drag||e.button!==0||!e.isPrimary)return
+  const item=items.find(i=>i.piece===e.target)
+  if(!item)return
+  e.preventDefault()
+  const b=item.body,p=point(e)
+  board.setPointerCapture(e.pointerId)
+  Sleeping.set(b,false)
+  const joint=Constraint.create({pointA:p,bodyB:b,pointB:{x:p.x-b.position.x,y:p.y-b.position.y},length:0,stiffness:.24,damping:.22})
+  drag={item,joint,id:e.pointerId}
+  Composite.add(world,joint);item.piece.classList.add('held');wake()
+ }
+ board.onpointermove=e=>{if(drag?.id===e.pointerId)drag.joint.pointA=point(e)}
+ board.onpointerup=board.onpointercancel=board.onlostpointercapture=e=>{
+  if(drag?.id===e.pointerId)release(e.type==='pointerup')
+ }
+ g.toss=t=>{
+  const b=items.find(i=>i.el.id===t.id)?.body
+  if(!b||drag?.item.body===b)return
+  Sleeping.set(b,false)
+  const dx=(b.bounds.max.x-b.bounds.min.x)/2,dy=(b.bounds.max.y-b.bounds.min.y)/2
+  Body.setPosition(b,{x:clamp(t.x*width,dx,width-dx),y:clamp(t.y*height,dy,height-dy)})
+  Body.setVelocity(b,{x:clamp(t.vx*width,-20,20),y:clamp(t.vy*height,-20,20)})
+  wake()
+ }
+ g.remove=id=>{
+  const index=items.findIndex(i=>i.el.id===id)
+  if(index<0)return
+  const item=items[index]
+  if(drag?.item===item)release()
+  Composite.remove(world,item.body);item.piece.remove();items.splice(index,1);wake()
+ }
+ const observer=new ResizeObserver(resize)
+ g.stop=()=>{observer.disconnect();cancelAnimationFrame(frame);Composite.clear(world,false);Engine.clear(engine)}
+ resize();observer.observe(board)
+}
+
 let rec,cancelCapture
 const release=stream=>stream?.getTracks().forEach(t=>t.stop())
 let exitMotion
@@ -2006,23 +2462,23 @@ function voiceBackup(){
  }
 }
 // The recording controls can disappear before the synthetic click arrives.
-let consumeRecordTap=false
+let consumeControlTap=false
 document.addEventListener('pointerdown',e=>{
- if(e.isPrimary)consumeRecordTap=!!e.target.closest('#cancel,#finish')
+ if(e.isPrimary)consumeControlTap=!!e.target.closest('#cancel,#finish')
 },true)
 document.addEventListener('click',e=>{
- if(!consumeRecordTap||!e.detail)return
- consumeRecordTap=false
+ if(!consumeControlTap||!e.detail)return
+ consumeControlTap=false
  if(e.target.closest('#record'))return
  e.preventDefault();e.stopImmediatePropagation()
 },true)
 async function record(video,press){
- if(rec||!active)return
+ if(game||rec||!active)return
  const preview=$('preview'),flip=$('flip'),panel=$('record')
  let source,feed,output,recorder,tick,frame,canvas,ctx,closing=false,closed=false,front=true,discard=false,switching=false
  let detach=()=>{},returning=false
  const chunks=[]
- let stage,backup,stopTimer,reply
+ let stage,backup,stopTimer,reply,publishRecording,reviewing=false,finalized=false,sendRequested=false
  const pause=$('pauseRec'),torch=$('torch'),compose=$('compose'),ring=$('ring').querySelector('circle')
  let progress,pausedAt=0,pausedTime=0,durationMs,started=0,readyTimer,cancelReady
  const size=540
@@ -2063,22 +2519,43 @@ async function record(video,press){
    panel.hidden=true;motion.cancel();exitMotion=null
   }
  }
+ function releaseCamera(){
+  cancelFrames()
+  release(feed);release(output);release(source);preview.srcObject=null
+  panel.classList.remove('screenLight')
+  torch.setAttribute('aria-pressed','false')
+ }
  function cleanup(){
   if(closed)return
-  closed=true;closing=true;clearTimeout(stopTimer);clearInterval(tick);cancelFrames();progress?.cancel()
+  closed=true;closing=true;clearTimeout(stopTimer);clearInterval(tick);progress?.cancel()
   backup?.close();backup=null
-  release(feed);release(output);release(source);preview.srcObject=null
+  releaseCamera()
+  canvas?.remove()
   restoreComposer()
   rec=false;cancelCapture=null;beat();resumeRounds()
  }
- function stop(cancel){
+ function chooseRecording(remove){
+  if(!reviewing||closed||sendRequested)return
+  if(remove){
+   discard=true;chunks.length=0;stage?.cancel();cleanup()
+   return
+  }
+  sendRequested=true
+  $('finish').disabled=$('cancel').disabled=true
+  reply=takeReply()
+  if(finalized)publishRecording()
+ }
+ function stop(cancel,atLimit=false){
   if(closing)return
-  closing=true;discard=cancel;clearInterval(tick);restoreComposer()
+  closing=true;discard=cancel;clearInterval(tick)
+  reviewing=video&&!cancel&&(atLimit||(pausedAt||performance.now())-started-pausedTime>=60000)
+  if(!reviewing)restoreComposer()
   flip.disabled=$('finish').disabled=$('cancel').disabled=true
   backup?.freeze()
   if(!cancel){
    durationMs=Math.max(1,Math.round((pausedAt||performance.now())-started-pausedTime))
-   reply=takeReply()
+   if(reviewing){durationMs=60000;$('seconds').textContent='1:00,00'}
+   else reply=takeReply()
   }
   if(video&&!cancel)try{paint();output.getVideoTracks()[0]?.requestFrame?.()}catch{}
   if(cancel){
@@ -2087,6 +2564,17 @@ async function record(video,press){
    recorder.ondataavailable=recorder.onstop=recorder.onerror=null
    try{if(recorder.state!=='inactive')recorder.stop()}catch{}finally{cleanup()}
   }else{
+   if(reviewing){
+    detach()
+    panel.classList.remove('screenLight')
+    panel.classList.add('reviewing')
+    $('tools22').hidden=true
+    $('cancel').setAttribute('aria-label','Удалить запись')
+    $('finish').disabled=$('cancel').disabled=false
+    progress?.finish()
+    // Keep the last square frame while the encoder delivers the final chunk.
+    $('lens').insertBefore(canvas,$('ring'))
+   }
    // Some devices occasionally omit the terminal stop event. End capture
    // even in this case, and never publish an interrupted or cancelled take.
    stopTimer=setTimeout(()=>{
@@ -2095,6 +2583,7 @@ async function record(video,press){
     else recorder.onerror?.()
    },3500)
    try{if(recorder.state!=='inactive')recorder.stop()}catch{recorder.onerror?.()}
+   if(reviewing)releaseCamera()
   }
  }
  async function useCamera(stream,wantFront){
@@ -2110,12 +2599,19 @@ async function record(video,press){
    if(caps[key]?.includes('continuous')&&track.getSettings()[key]!=='continuous')auto[key]='continuous'
   }
   if(Object.keys(auto).length)track.applyConstraints({...track.getConstraints(),advanced:[auto]}).catch(()=>{})
-  torch.hidden=!caps.torch
+  torch.hidden=!front&&!caps.torch
+  torch.setAttribute('aria-label',front?'Подсветка экрана':'Фонарик')
   torch.setAttribute('aria-pressed','false')
   torch.onclick=async()=>{
+   if(closing||switching)return
    const on=torch.getAttribute('aria-pressed')!=='true'
+   if(front){
+    panel.classList.toggle('screenLight',on)
+    torch.setAttribute('aria-pressed',String(on))
+    return
+   }
    try{await track.applyConstraints({...track.getConstraints(),advanced:[{torch:on}]})
-    if(feed===stream)torch.setAttribute('aria-pressed',String(!!track.getSettings().torch))
+    if(!closing&&feed===stream)torch.setAttribute('aria-pressed',String(!!track.getSettings().torch))
    }catch{warn('Не удалось переключить фонарик')}
   }
   preview.classList.remove('ready')
@@ -2146,6 +2642,7 @@ async function record(video,press){
   if(switching||closing)return
   const previous=front
   switching=true;flip.disabled=true
+  panel.classList.remove('screenLight')
   cancelFrames();release(feed);torch.hidden=true
   async function connect(which,strict=true){
    const facing=which?'user':'environment'
@@ -2164,7 +2661,8 @@ async function record(video,press){
  try{
   rec=true;playEpoch++
   exitMotion?.cancel();exitMotion=null
-  panel.classList.remove('leaving','swiped')
+  panel.classList.remove('leaving','swiped','reviewing','screenLight')
+  $('cancel').removeAttribute('aria-label')
   if(press)detach=trackRecording(press,cancel=>{
    if(closing)return
    if(!started){cleanup();return}
@@ -2188,11 +2686,11 @@ async function record(video,press){
   }
   cancelCapture=abortRecording
   $('cancel').onpointerdown=e=>{
-   if(e.button!==0)return
+   if(e.button!==0||reviewing)return
    e.preventDefault()
    abortRecording()
   }
-  $('cancel').onclick=e=>{if(e.detail===0)abortRecording()}
+  $('cancel').onclick=e=>{if(reviewing)chooseRecording(true);else if(e.detail===0)abortRecording()}
   compose.inert=true
   panel.hidden=false;$('bar').classList.add('capturing')
   beat()
@@ -2219,7 +2717,7 @@ async function record(video,press){
   const opts={audioBitsPerSecond:64000}
 
   if(video){
-   opts.videoBitsPerSecond=840000
+   opts.videoBitsPerSecond=760000
    opts.videoKeyFrameIntervalDuration=1200
   }
   if(MediaRecorder.isTypeSupported(mp4))opts.mimeType=mp4
@@ -2238,8 +2736,17 @@ async function record(video,press){
    if(reply&&!target)replyTo(reply)
    warn('Запись прервалась. Попробуй ещё раз.')
   }
-  recorder.onstop=async()=>{
-   if(closed)return
+  recorder.onstop=()=>{
+   if(closed||finalized)return
+   clearTimeout(stopTimer)
+   finalized=true
+   if(reviewing&&!sendRequested){
+    if(!chunks.length){recorder.onerror();return}
+    return
+   }
+   publishRecording()
+  }
+  publishRecording=async()=>{
    const publish=closing&&!discard,voice=backup
    cleanup()
    if(!publish){stage?.cancel();warn('Запись прервалась. Попробуй ещё раз.');return}
@@ -2266,6 +2773,7 @@ async function record(video,press){
    }
   }
   const finish=$('finish')
+  const requestSend=()=>reviewing?chooseRecording(false):stop(false)
   let sendPointer=null
   finish.onpointerdown=e=>{
    if(e.isPrimary&&e.button===0&&!panel.classList.contains('holding'))sendPointer=e.pointerId
@@ -2275,9 +2783,9 @@ async function record(video,press){
    if(sendPointer!==e.pointerId)return
    sendPointer=null
    const r=finish.getBoundingClientRect()
-   if(e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom)stop(false)
+   if(e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom)requestSend()
   }
-  finish.onclick=e=>{if(e.detail===0)stop(false)}
+  finish.onclick=e=>{if(e.detail===0)requestSend()}
   if(stage)recorder.start(1600);else recorder.start()
   started=performance.now()
   if(video)progress=ring.animate([{strokeDashoffset:320.44245},{strokeDashoffset:0}],{duration:60000,fill:'forwards'})
@@ -2295,7 +2803,7 @@ async function record(video,press){
   tick=setInterval(()=>{
    if(pausedAt||closing)return
    const elapsed=performance.now()-started-pausedTime
-   if(elapsed>=60000){$('seconds').textContent='1:00,00';stop(false);return}
+   if(elapsed>=60000){$('seconds').textContent='1:00,00';sendPointer=null;stop(false,true);return}
    const two=n=>String(Math.floor(n)%100).padStart(2,'0')
    $('seconds').textContent='0:'+two(elapsed/1000)+','+two(elapsed/10)
   },50)
@@ -2303,7 +2811,7 @@ async function record(video,press){
 }
 for(const button of [$('mic'),$('camera')]){
  button.onpointerdown=e=>{
-  if(!e.isPrimary||e.button!==0||rec||edgeGesture?.id===e.pointerId)return
+  if(game||!e.isPrimary||e.button!==0||rec||edgeGesture?.id===e.pointerId)return
   e.preventDefault()
   button.animate([{scale:1},{scale:.92,offset:.35,backgroundColor:'#ffffff4a'},{scale:1.04,offset:.78},{scale:1}],{duration:190})
   record(button.id==='camera',e)
@@ -2380,7 +2888,7 @@ for(const id of ['file','shoot','film','documentFile']){
  input.onchange=async()=>{
  choosing=false
  const f=input.files[0];input.value=''
- if(!f)return
+ if(!f||game||state?.playMode?.on)return
  const doc=id==='documentFile'
  if(!doc&&!/^(image\/(jpeg|png|gif|webp|heic|heif|avif)|video\/(mp4|quicktime|webm|x-m4v))$/i.test(f.type))return warn('Выбери фото или видео в поддерживаемом формате')
  if(!f.size||f.size>8000000)return warn('Выбери файл до 8 МБ или укороти видео')
@@ -2716,7 +3224,7 @@ $('fontReset').onclick=()=>{fontRange.value='16';fontRange.oninput();saveFont()}
 let edgeGesture=null,blockEdgeClick=false
 chat.addEventListener('pointerdown',e=>{
  blockEdgeClick=false
- if(rec||!e.isPrimary||e.button!==0||!portrait.hidden||!attachments.hidden||chatStream.hidden)return
+ if(game||rec||!e.isPrimary||e.button!==0||!portrait.hidden||!attachments.hidden||chatStream.hidden)return
  if(chat.getBoundingClientRect().right-e.clientX>23)return
  edgeGesture={id:e.pointerId,x:e.clientX,y:e.clientY,showing:false}
 },true)
@@ -2900,6 +3408,7 @@ hub.onclose=()=>{
 // clip is a regular video. The video kind is reserved for round messages.
 const isHubMedia=kind=>kind==='photo'||kind==='clip'
 function refreshHub(changed){
+ if(viewer.open&&(!changed||isHubMedia(changed.kind)))refreshViewer()
  if(!hub.open)return
  if(changed){
   const kind=changed.kind
@@ -2932,7 +3441,7 @@ function emptyHub(title,icon){
  hubResults.append(box)
 }
 function* matches(tab,query){
- const all=Array.from(messages.values())
+ const all=tab==='media'?galleryItems():Array.from(messages.values())
  for(let i=all.length-1;i>=0;i--){
   const m=all[i]
   if(m.expiry&&m.expiry<=Date.now())continue
