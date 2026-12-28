@@ -42,7 +42,7 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 35')
+ updateNote('Приложение обновлено · версия 36')
  history.replaceState(null,'',location.pathname)
 }
 // The relay token is short-lived. A 401 must not tear down the page, a draft
@@ -306,6 +306,7 @@ async function login(saved){
    }
    if(!m||'msg'+m.id!==id||!Number.isFinite(m.time)||(m.kind==='text'&&typeof m.value!=='string'))throw Error()
    if(m.expiry&&m.expiry<=Date.now()){db.delMany([id,summary,'film'+m.id],storage).catch(()=>{});return}
+   unpackDocument(m)
    if(isOldMedia(m)&&source===id){
     m.value='';m.lazy=true
     await setMany([await seal(summary,m)]).catch(()=>{})
@@ -461,7 +462,8 @@ function beat(force=false){
 }
 setInterval(()=>beat(),1000)
 function node(tag,cls='',str=''){const e=document.createElement(tag);e.className=cls;e.textContent=str;return e}
-function excerpt(m){if(m.fog&&(!m.mine||m.sharedMist)&&!state.wipes?.[m.id]?.done)return 'Запотевшее стекло';return m.kind==='text'?m.value.replace(/\s+/g,' ').slice(0,100):kinds[m.kind]}
+function concealed(m){return m.fog&&(!m.mine||m.sharedMist)&&!state.wipes?.[m.id]?.done}
+function excerpt(m){if(concealed(m))return 'Запотевшее стекло';if(m.kind==='document')return m.name;return m.kind==='text'?m.value.replace(/\s+/g,' ').slice(0,100):kinds[m.kind]}
 function quote(btn,id){
  const m=messages.get(id)
  btn.replaceChildren()
@@ -472,7 +474,7 @@ function quote(btn,id){
 }
 const older=[]
 let paging
-function isOldMedia(m){return !m.file&&['video','audio','photo','clip'].includes(m.kind)}
+function isOldMedia(m){return !m.file&&['video','audio','photo','clip','document'].includes(m.kind)}
 async function loadOlder(){
  if(paging)return paging
  if(!older.length)return
@@ -491,13 +493,19 @@ $('stream').addEventListener('scroll',()=>{
  if($('stream').scrollTop<180&&older.length&&!paging)loadOlder().catch(warn)
 },{passive:true})
 async function jump(id){
- while(!$(id)&&messages.has(id)&&(older.length||paging))await loadOlder()
+ const run=++navigationRun
+ while(!$(id)&&messages.has(id)&&(older.length||paging)){
+  await loadOlder()
+  if(!$(id))await new Promise(requestAnimationFrame)
+  if(run!==navigationRun)return
+ }
  const el=$(id)
  if(!el)return
  const s=$('stream')
  const area=readingArea()
  const dest=s.scrollTop+el.getBoundingClientRect().top-area.top-Math.max(0,(area.bottom-area.top-el.offsetHeight)/2)
  const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
+ if(Math.abs(dest-s.scrollTop)>s.clientHeight*2)s.scrollTop=dest+Math.sign(s.scrollTop-dest)*Math.min(400,s.clientHeight/2)
  s.scrollTo({top:dest,behavior:reduced?'instant':'smooth'})
  setTimeout(()=>{
  el.classList.remove('lit');void el.offsetWidth;el.classList.add('lit')
@@ -529,24 +537,29 @@ function updateHeart(m,mine){
 function like(id){
  if(messages.has(id))send('heart',id).catch(warn)
 }
-function linkify(el,str){
+function* textLinks(str){
  const re=/(?:https?:\/\/|www\.)[^\s<>"'«»]+/giu
- let i=0
  for(const part of str.matchAll(re)){
   const label=part[0].replace(/[.,;:!?\])]+$/u,'')
   try{
    const url=new URL(/^www\./i.test(label)?'https://'+label:label)
    if(!['http:','https:'].includes(url.protocol))continue
-   const a=node('a','',label);a.href=url.href;a.target='_blank';a.rel='noopener noreferrer'
-   el.append(str.slice(i,part.index),a);i=part.index+label.length
+   yield {label,href:url.href,index:part.index}
   }catch{}
+ }
+}
+function linkify(el,str){
+ let i=0
+ for(const {label,href,index} of textLinks(str)){
+  const a=node('a','',label);a.href=href;a.target='_blank';a.rel='noopener noreferrer'
+  el.append(str.slice(i,index),a);i=index+label.length
  }
  el.append(str.slice(i))
 }
 const visibleRounds=new Set()
 let watching=null,playingVoice=null,playEpoch=0
 function previewRound(v){
- if(v.hasAttribute('src')&&v.isConnected&&v.paused&&!rec&&!document.hidden&&!watching&&!playingVoice&&!$('viewer').open&&visibleRounds.has(v))v.play().catch(()=>{})
+ if(v.hasAttribute('src')&&v.isConnected&&v.paused&&!rec&&!document.hidden&&!watching&&!playingVoice&&!$('viewer').open&&!hub.open&&visibleRounds.has(v))v.play().catch(()=>{})
 }
 function resumeRounds(){
  if(rec||document.hidden||watching)return
@@ -590,13 +603,17 @@ function quiet(except){
  if(watching&&watching!==except)shrink(watching)
  if(playingVoice&&playingVoice!==except){playingVoice.pause();playingVoice=null}
 }
-function inspect(m){
- if(!$(m.id)||!m.url||$('viewer').open||rec||actions.open)return
+let viewerUrl
+function inspect(m,blob){
+ if(!messages.has(m.id)||concealed(m)||(!blob&&!m.url)||$('viewer').open||rec||actions.open)return
+ if(blob)viewerUrl=URL.createObjectURL(blob)
+ $('viewerJump').hidden=!blob
  quiet();playEpoch++
  for(const v of visibleRounds)v.pause()
  const media=node(m.kind==='photo'?'img':'video')
- media.src=m.url
- if(m.kind==='clip'){media.controls=true;media.playsInline=true;media.autoplay=true}
+ media.src=viewerUrl||m.url
+ media.classList.toggle('roundView',m.kind==='video')
+ if(m.kind!=='photo'){media.controls=true;media.playsInline=true;media.autoplay=true}
  $('viewerBody').replaceChildren(media)
  $('viewer').dataset.id=m.id
  $('viewer').showModal()
@@ -605,6 +622,7 @@ $('dismiss').onclick=()=>$('viewer').close()
 $('viewer').onclose=()=>{
  $('viewerBody').querySelector('video')?.pause()
  $('viewerBody').replaceChildren()
+ if(viewerUrl){URL.revokeObjectURL(viewerUrl);viewerUrl=null}
  resumeRounds()
 }
 const actions=$('actions')
@@ -628,6 +646,9 @@ $('unpin').onclick=()=>pinTo('')
 function openActions(id){
  if(!messages.has(id)||actions.open)return
  actions.dataset.id=id
+ const m=messages.get(id)
+ $('copyMessage').hidden=m.kind!=='text'||concealed(m)
+ $('editMessage').hidden=!m.mine||$('copyMessage').hidden
  $('messageOptions').hidden=false
  $('deletePanel').hidden=true
  actions.classList.remove('closing')
@@ -638,6 +659,7 @@ function positionMenu(){
  const r=$(actions.dataset.id)?.getBoundingClientRect()
  if(!r)return
  const v=visualViewport,top=(v?.offsetTop||0)+12,bottom=top+(v?.height||innerHeight)-24
+ actions.style.maxHeight=Math.max(100,bottom-top)+'px'
  const h=actions.offsetHeight,w=actions.offsetWidth
  actions.style.left=Math.max(12,Math.min(innerWidth-w-12,messages.get(actions.dataset.id).mine?r.right-w:r.left))+'px'
  actions.style.top=Math.max(top,Math.min(bottom-h,r.bottom+h+10<bottom?r.bottom+8:r.top-h-8))+'px'
@@ -655,6 +677,53 @@ $('replyMessage').onclick=()=>{
  // Keep focus within the original tap so iOS can open the keyboard.
  actions.close();replyTo(id)
 }
+const editSheet=$('editSheet'),editValue=$('editValue')
+let copyTimer
+$('copyMessage').onclick=async()=>{
+ const m=messages.get(actions.dataset.id)
+ if(!m||m.kind!=='text'||concealed(m))return
+ let copied=false
+ try{await navigator.clipboard.writeText(m.value);copied=true}catch{
+  const area=node('textarea','copyBuffer')
+  area.readOnly=true;area.value=m.value
+  actions.append(area)
+  try{area.focus();area.select();area.setSelectionRange(0,area.value.length);copied=document.execCommand('copy')}catch{}
+  area.remove()
+ }
+ closeMenu()
+ if(!copied)return warn('Не удалось скопировать текст')
+ clearTimeout(copyTimer);$('copyNote').hidden=false
+ copyTimer=setTimeout(()=>{$('copyNote').hidden=true},1350)
+}
+$('editMessage').onclick=()=>{
+ const m=messages.get(actions.dataset.id)
+ if(!m?.mine||m.kind!=='text'||concealed(m))return
+ actions.close()
+ editSheet.dataset.id=m.id
+ editValue.value=m.value
+ $('editError').hidden=true
+ $('saveEdit').disabled=false
+ editSheet.showModal()
+ fitSheets()
+ editValue.focus({preventScroll:true})
+ editValue.setSelectionRange(m.value.length,m.value.length)
+}
+editSheet.onclose=()=>{editValue.value='';delete editSheet.dataset.id}
+$('cancelEdit').onclick=()=>dismissSheet(editSheet)
+editValue.oninput=()=>{$('saveEdit').disabled=!editValue.value.trim()}
+$('editForm').onsubmit=async e=>{
+ e.preventDefault()
+ const id=editSheet.dataset.id,m=messages.get(id),v=editValue.value.trim()
+ if(!m?.mine||!v||$('saveEdit').disabled)return
+ $('saveEdit').disabled=true
+ try{
+  if(v!==m.value)await send('edit',id,v)
+  if(editSheet.dataset.id===id)editSheet.close()
+ }catch(err){
+  $('saveEdit').disabled=false
+  $('editError').hidden=false;$('editError').textContent=err.message||'Не удалось сохранить. Повтори попытку.'
+ }
+}
 $('pinMessage').onclick=()=>{pinTo(actions.dataset.id);closeMenu()}
 $('deleteMessage').onclick=()=>{
  const m=messages.get(actions.dataset.id)
@@ -669,7 +738,8 @@ $('confirmDelete').onclick=()=>{
  closeMenu()
  setTimeout(()=>send('delete',id).catch(warn),160)
 }
-function updateQuotes(id){
+function updateQuotes(id,changed=messages.get(id)){
+ refreshHub(changed)
  if(state.fixed?.ref===id)paintPin()
  for(const q of $('stream').querySelectorAll('button.quote'))if(q.dataset.ref===id)quote(q,id)
  if(target===id){
@@ -681,7 +751,8 @@ function removeMessage(id){
  const m=messages.get(id)
  if(!m)return
  if($('viewer').dataset.id===id)$('viewer').close()
- if(actions.dataset.id===id)closeMenu()
+ if(actions.open&&actions.dataset.id===id)closeMenu()
+ if(editSheet.dataset.id===id)editSheet.close()
  const el=$(id),v=el?.querySelector('audio,video')
  if(el){
   waveReader.unobserve(el);nearMedia.unobserve(el)
@@ -696,11 +767,12 @@ function removeMessage(id){
  if(m.url)URL.revokeObjectURL(m.url)
  messages.delete(id);expiring.delete(id);el?.unmist?.();el?.remove()
  if(state.hearts)delete state.hearts[id]
- updateQuotes(id)
+ scheduleEnd();updateQuotes(id,m)
  if(m.kind==='video'||m.kind==='audio')requestAnimationFrame(resumeRounds)
 }
+const stampFormat=new Intl.DateTimeFormat('ru',{hour:'2-digit',minute:'2-digit'})
 function messageStamp(m){
- const time=new Date(m.time).toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit'})
+ const time=stampFormat.format(m.time)
  return time+(m.edited?' ред.':'')+(m.expiry?' · до '+new Date(m.expiry).toLocaleString('ru',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'')
 }
 // Persist changes with the session ratchet and outbox so a restart cannot
@@ -729,12 +801,14 @@ async function changeMessage(op,id,value,mine){
  }
  if(!edited){removeMessage(id);return}
  if(!messages.has(id)){await del(keyId);return}
- messages.set(id,edited)
+ messages.set(id,edited);scheduleEnd()
  if(!$(id)){updateQuotes(id);return}
+ const stick=atEnd()
  const el=$(id),content=el.querySelector('.messageText')
  content.replaceChildren();linkify(content,value)
  el.querySelector('small').textContent=messageStamp(edited)
  updateQuotes(id)
+ if(stick)bottom()
 }
 function gestures(el,m,single){
  let down,timer,last=0,delay,handled=false,suppressZoom=false,drag=false
@@ -750,24 +824,30 @@ function gestures(el,m,single){
   suppressZoom=false
  },{passive:false})
  el.ondblclick=e=>{if(!e.target.closest('a,button'))e.preventDefault()}
- el.oncontextmenu=e=>{if(!e.target.closest('a,button')){e.preventDefault();clearTimeout(timer);handled=true;openActions(m.id)}}
+ // Keep a short tap on a URL native, including links that fill the bubble.
+ let suppressLink=false
+ el.addEventListener('click',e=>{
+  if(suppressLink&&e.detail&&e.target.closest('a')){e.preventDefault();suppressLink=false}
+ },true)
+ el.oncontextmenu=e=>{if(!e.target.closest('button')){e.preventDefault();clearTimeout(timer);handled=true;openActions(m.id)}}
  el.onpointerdown=e=>{
  suppressZoom=false
  if(!e.isPrimary){reset();clearTimeout(timer);down=null;last=0;return}
- if(e.target.closest('a,button'))return
- if(el.hasPointerCapture&&!el.hasPointerCapture(e.pointerId)&&e.pointerType==='mouse')el.setPointerCapture(e.pointerId)
+ suppressLink=false
+ if(edgeGesture?.id===e.pointerId||e.target.closest('button'))return
+ if(!e.target.closest('a')&&el.hasPointerCapture&&!el.hasPointerCapture(e.pointerId)&&e.pointerType==='mouse')el.setPointerCapture(e.pointerId)
  handled=false;down=[e.clientX,e.clientY]
- timer=setTimeout(()=>{handled=true;openActions(m.id)},500)
+ timer=setTimeout(()=>{handled=true;suppressLink=true;openActions(m.id)},500)
  }
  el.onpointermove=e=>{
  if(!down)return
- const dx=e.clientX-down[0],dy=e.clientY-down[1]
+ const dx=down[0]-e.clientX,dy=e.clientY-down[1]
  if(handled)return
- if(Math.hypot(dx,dy)>9){clearTimeout(timer);clearTimeout(delay);last=0}
+ if(Math.hypot(dx,dy)>9){clearTimeout(timer);clearTimeout(delay);last=0;suppressLink=true}
  if(!drag&&Math.abs(dy)>12&&Math.abs(dy)>Math.abs(dx)){down=null;return}
  if(!drag&&dx>9&&dx>Math.abs(dy)*1.3){drag=true;el.classList.add('pulling')}
  if(drag){
-  el.style.translate=Math.max(0,Math.min(84,dx>55?55+(dx-55)*.22:dx))+'px'
+  el.style.translate=-Math.max(0,Math.min(84,dx>55?55+(dx-55)*.22:dx))+'px'
   el.style.setProperty('--reveal',Math.min(1,Math.max(0,dx/48)))
  }
  }
@@ -776,9 +856,9 @@ function gestures(el,m,single){
  clearTimeout(timer)
  const pulled=drag;reset()
  if(!down||handled)return
- const dx=e.clientX-down[0],dy=e.clientY-down[1];down=null
+ const dx=down[0]-e.clientX,dy=e.clientY-down[1];down=null
  if(pulled&&dx>=48){replyTo(m.id);return}
- if(pulled||Math.hypot(dx,dy)>12)return
+ if(pulled||Math.hypot(dx,dy)>12||e.target.closest('a'))return
  const now=Date.now()
  if(now-last<330){
   suppressZoom=e.pointerType==='touch';clearTimeout(delay);last=0
@@ -932,7 +1012,7 @@ function mist(el,m){
  }
  cover.onpointerdown=e=>{
   e.stopPropagation()
-  if(!e.isPrimary||e.button!==0||pointer!=null||finishing)return
+  if(edgeGesture?.id===e.pointerId||!e.isPrimary||e.button!==0||pointer!=null||finishing)return
   const rect=cover.getBoundingClientRect()
   pointer=e.pointerId
   start={clientX:e.clientX,clientY:e.clientY,x:e.clientX-rect.left,y:e.clientY-rect.top,w:rect.width,h:rect.height}
@@ -1104,7 +1184,7 @@ function transfer(m,parts,tasks=[],sent=new Set()){
      if(parts.reduce((sum,b)=>sum+b.byteLength-28,0)!==f.size)throw Error()
      await set('film'+m.id,parts)
      if(!messages.has(m.id)){await del('film'+m.id);break}
-     delete m.needsFilm
+     delete m.needsFilm;refreshHub(m)
      const video=$(m.id)?.querySelector('video')
      if(video&&roundNodes.get(video)?.near&&decoded.filter(Boolean).length===f.count){
       bindRound(video,new Blob(decoded,{type:playbackType(m)}))
@@ -1150,17 +1230,7 @@ async function warmRound(v){
  const {m}=item
  item.loading=true
  try{
-  let blob
-  if(m.file){
-   const parts=await get('film'+m.id)
-   if(!parts)return
-   const decoded=[]
-   await parallel27(parts.length,async i=>{decoded[i]=await fileJob('decrypt',parts[i],m.file,i)})
-   blob=new Blob(decoded,{type:playbackType(m)})
-  }else{
-   const old=await open('msg'+m.id,await get('msg'+m.id))
-   blob=new Blob([await fileJob('decode',old.value)],{type:playbackType(m)})
-  }
+  const blob=await attachmentBlob(m)
   if(!item.near||!v.isConnected)return
   bindRound(v,blob)
  }catch{item.pending=null;if(v.isConnected)warn('Не удалось прочитать кружок')}
@@ -1228,6 +1298,7 @@ function bindMedia(el,blob){
    for(const node of elements){node.style.width='';node.style.height=''}
    if(bottom)stream.scrollTop=stream.scrollHeight
    else if(above)stream.scrollTop+=el.offsetHeight-h
+   scheduleEnd()
   },{once:true})
   for(const node of elements)node.src=m.url+(m.kind==='clip'?'#t=0.1':'')
  }
@@ -1294,7 +1365,12 @@ function show(m,prepend=false){
  const q=node('button','quote');q.dataset.ref=m.reply;quote(q,m.reply);el.append(q)
  }
  let single,blob
- if(m.kind==='text'){const content=node('span','messageText');linkify(content,m.value);el.append(content)}
+ if(m.kind==='document'){
+  delete m.value
+  el.classList.add('docMessage')
+  el.append(documentRow(m))
+ }
+ else if(m.kind==='text'){const content=node('span','messageText');linkify(content,m.value);el.append(content)}
  else{
  if(m.kind!=='video'&&!m.lazy)blob=new Blob([raw(m.value)],{type:playbackType(m)})
  delete m.value
@@ -1398,13 +1474,14 @@ function show(m,prepend=false){
  arrow.setAttribute('aria-hidden','true')
  arrow.innerHTML='<svg viewBox="0 0 24 24"><path d="M10 5 3 12l7 7v-4q8-1 11 4-1-10-11-10z"/></svg>'
  el.append(detail,heart,arrow);if(prepend)s.prepend(el);else s.append(el);drawHeart(m.id);gestures(el,m,single)
- if(m.fog&&(!m.mine||m.sharedMist)&&!state.wipes?.[m.id]?.done&&['text','photo'].includes(m.kind))mist(el,m)
+ if(concealed(m)&&['text','photo'].includes(m.kind))mist(el,m)
  if(inline){
   if(blob)bindMedia(el,blob)
   nearMedia.observe(el)
  }
- for(const q of s.querySelectorAll('button.quote:disabled'))if(q.dataset.ref===m.id)quote(q,m.id)
+ if(!prepend)for(const q of s.querySelectorAll('button.quote:disabled'))if(q.dataset.ref===m.id)quote(q,m.id)
  if(stick)bottom()
+ if(!prepend){refreshHub(m);scheduleEnd()}
 }
 // The scroller spans the viewport. Only its first and last items need clearance.
 const chatStream=$('stream'),chatHeader=document.querySelector('#chat header'),composerBar=$('bar'),pinBar=$('pinned')
@@ -1422,6 +1499,8 @@ function syncInsets(){
  const lower=composerBar.hidden?0:Math.round(chatStream.getBoundingClientRect().bottom-composerBar.getBoundingClientRect().top)
  const stick=atEnd(),y=chatStream.scrollTop,shift=top-topInset
  chatHeader.parentElement.style.setProperty('--headerH',head+'px')
+ chatHeader.parentElement.style.setProperty('--barH',lower+'px')
+ scheduleEnd()
  if(top===topInset&&lower===lowerInset)return
  topInset=top;lowerInset=lower
  chatStream.style.setProperty('--above',top+'px')
@@ -1435,7 +1514,39 @@ function scheduleInsets(){
 }
 const layoutObserver=new ResizeObserver(scheduleInsets)
 for(const element of [chatHeader,composerBar,pinBar,chatStream])layoutObserver.observe(element)
-function bottom(){const s=$('stream');s.scrollTop=s.scrollHeight}
+const endButton=$('toEnd')
+let navigationRun=0,endFrame=0
+function scheduleEnd(){
+ if(endFrame)return
+ endFrame=requestAnimationFrame(()=>{
+  endFrame=0
+  const gap=chatStream.scrollHeight-chatStream.clientHeight-chatStream.scrollTop
+  const visible=!chatStream.hidden&&gap>48
+  if(endButton.hidden!==visible)return
+  endButton.hidden=!visible
+  if(visible&&!matchMedia('(prefers-reduced-motion: reduce)').matches)
+   endButton.animate([{opacity:0,translate:'0 7px',scale:.83},{opacity:1,translate:'0 0',scale:1}],{duration:165,easing:'ease-out'})
+ })
+}
+chatStream.addEventListener('scroll',scheduleEnd,{passive:true})
+for(const type of ['pointerdown','wheel'])chatStream.addEventListener(type,()=>{navigationRun++},{passive:true})
+function bottom(){chatStream.scrollTop=chatStream.scrollHeight;scheduleEnd()}
+endButton.onmousedown=e=>e.preventDefault()
+endButton.onclick=()=>{
+ const run=++navigationRun
+ if(matchMedia('(prefers-reduced-motion: reduce)').matches)return bottom()
+ const start=performance.now(),from=chatStream.scrollTop
+ // A short, bounded transition, even across many screens. Follow media resizing.
+ function go(now){
+  if(run!==navigationRun)return
+  const end=chatStream.scrollHeight-chatStream.clientHeight
+  const t=Math.max(0,1-(now-start)/235)
+  if(!t)return bottom()
+  chatStream.scrollTop=end-Math.min(end-from,chatStream.clientHeight*1.35)*t*t*t
+  requestAnimationFrame(go)
+ }
+ requestAnimationFrame(go)
+}
 setInterval(()=>{
  for(const id of expiring){
   const m=messages.get(id)
@@ -1460,6 +1571,8 @@ async function queue(kind,value='',mime='',fog=false,reply=null){
  }
  const control=kind==='edit'||kind==='delete'
  const m={kind,value,mime,...(fog?{fog:true,sharedMist:true}:{}),time:Date.now(),expiry:0,id:slot+':'+crypto.randomUUID()}
+ // Preserve a readable fallback for devices that haven't updated yet.
+ if(kind==='document'){m.kind='text';m.doc=value;m.value='Файл · '+value.name}
  if(control){
   const original=messages.get(value)
   if(!original)return
@@ -1480,6 +1593,7 @@ async function queue(kind,value='',mime='',fog=false,reply=null){
  if(kind==='hello'&&value?.card)state.myCard=value.card
  state.out.push({id:m.id,body,expiry:m.expiry,alert:!control&&!['hello','heart'].includes(kind)})
  if(control)return changeMessage(kind,value,mime,true)
+ unpackDocument(m)
  if(kind==='heart')updateHeart(m,true)
  await commit(['hello','heart'].includes(kind)?null:{...m,mine:true})
 
@@ -1496,6 +1610,7 @@ async function receive(item){
  const m=JSON.parse(dec.decode(data))
  if(m.file&&!(m.kind==='video'&&typeof m.file.id==='string'&&/^[a-f0-9-]{36}$/.test(m.file.id)&&Number.isInteger(m.file.count)&&m.file.count>0&&m.file.count<=80&&Number.isInteger(m.file.size)&&m.file.size>0&&m.file.size<=8000000&&typeof m.file.secret==='string'&&m.file.secret.length===44))throw Error('Неверные данные видео')
  if(m.id!==item.id||!['hello','text','audio','video','photo','clip','heart'].includes(m.kind))throw Error('Ошибка проверки конверта')
+ unpackDocument(m)
  session=next;state.pre=null;state.seen.push(item.id);state.seen=state.seen.slice(-512)
  if(m.kind==='heart')updateHeart(m,false)
  if(m.kind==='hello'&&m.value?.wipe)acceptWipe(m.value.wipe,true)
@@ -2111,7 +2226,7 @@ async function record(video,press){
 }
 for(const button of [$('mic'),$('camera')]){
  button.onpointerdown=e=>{
-  if(!e.isPrimary||e.button!==0||rec)return
+  if(!e.isPrimary||e.button!==0||rec||edgeGesture?.id===e.pointerId)return
   e.preventDefault()
   button.animate([{scale:1},{scale:.92,offset:.35,backgroundColor:'#ffffff4a'},{scale:1.04,offset:.78},{scale:1}],{duration:190})
   record(button.id==='camera',e)
@@ -2181,7 +2296,7 @@ function hideAttachments(){
 $('attach').onclick=()=>{if(attachments.hidden)attachments.hidden=false;else hideAttachments()}
 $('attachShade').onclick=e=>{e.preventDefault();e.stopPropagation();hideAttachments()}
 document.addEventListener('keydown',e=>{if(e.key==='Escape')hideAttachments()})
-for(const id of ['file','shoot','film']){
+for(const id of ['file','shoot','film','documentFile']){
  const input=$(id)
  input.oncancel=()=>{choosing=false}
  input.onclick=()=>{choosing=true;$('options').hidden=true}
@@ -2189,11 +2304,16 @@ for(const id of ['file','shoot','film']){
  choosing=false
  const f=input.files[0];input.value=''
  if(!f)return
- if(!/^(image\/(jpeg|png|gif|webp|heic|heif|avif)|video\/(mp4|quicktime|webm|x-m4v))$/i.test(f.type))return warn('Выбери фото или видео в поддерживаемом формате')
+ const doc=id==='documentFile'
+ if(!doc&&!/^(image\/(jpeg|png|gif|webp|heic|heif|avif)|video\/(mp4|quicktime|webm|x-m4v))$/i.test(f.type))return warn('Выбери фото или видео в поддерживаемом формате')
  if(!f.size||f.size>8000000)return warn('Выбери файл до 8 МБ или укороти видео')
  $('attach').disabled=true
- const photo=f.type.startsWith('image/'),fog=photo&&takeFog(),ref=takeReply()
- try{await send(photo?'photo':'clip',b64(await f.arrayBuffer()),f.type,fog,ref)}
+ const photo=!doc&&f.type.startsWith('image/'),fog=photo&&takeFog(),ref=takeReply()
+ try{
+  const data=b64(await f.arrayBuffer())
+  if(doc)await send('document',{name:safeFilename(f.name),size:f.size,data},'',false,ref)
+  else await send(photo?'photo':'clip',data,f.type,fog,ref)
+ }
  catch(e){
   if(ref&&!target&&messages.has(ref))replyTo(ref)
   if(fog)setFog(true)
@@ -2370,20 +2490,24 @@ function collapse(on){
  photoButton.setAttribute('aria-expanded',String(!on))
  photoButton.setAttribute('aria-label',on?'Развернуть фото':'Свернуть фото')
 }
-function openCard(mine){
- if(!active)return
+function prepareCard(mine){
  clearTimeout(hideTimer);$('sessionMenu').close()
  ownView=mine;gesture=null;ignoreTap=0
  $('pEdit').hidden=$('accountControls').hidden=$('dock').hidden=!mine
  drawCard(cardFor(mine));collapse(false)
- portrait.hidden=false;$('chat').inert=true
+ portrait.hidden=false
+}
+function openCard(mine){
+ if(!active)return
+ prepareCard(mine)
+ chat.inert=true
  portrait.getBoundingClientRect()
  portrait.classList.add('visible')
  $('pBack').focus({preventScroll:true})
 }
 function closeCard(){
  portrait.classList.remove('visible')
- hideTimer=setTimeout(()=>{portrait.hidden=true;$('chat').inert=false;ownView=false},340)
+ hideTimer=setTimeout(()=>{portrait.hidden=true;$('chat').inert=false;ownView=false},270)
 }
 $('peerAvatar').onclick=()=>openCard(false)
 $('myName').onclick=()=>openCard(true)
@@ -2509,3 +2633,382 @@ fontRange.oninput=()=>{
 }
 fontRange.onchange=saveFont
 $('fontReset').onclick=()=>{fontRange.value='16';fontRange.oninput();saveFont()}
+
+// Reserve the right edge before message, fog and recording gestures begin.
+// Vertical movement remains native scroll. No overlay intercepts ordinary taps.
+let edgeGesture=null,blockEdgeClick=false
+chat.addEventListener('pointerdown',e=>{
+ blockEdgeClick=false
+ if(rec||!e.isPrimary||e.button!==0||!portrait.hidden||!attachments.hidden||chatStream.hidden)return
+ if(chat.getBoundingClientRect().right-e.clientX>23)return
+ edgeGesture={id:e.pointerId,x:e.clientX,y:e.clientY,showing:false}
+},true)
+window.addEventListener('pointermove',e=>{
+ const g=edgeGesture
+ if(!g||g.id!==e.pointerId)return
+ const dx=g.x-e.clientX,dy=Math.abs(g.y-e.clientY)
+ if(!g.showing){
+  if(Math.hypot(dx,dy)<9)return
+  if(dx<dy*1.35||rec){edgeGesture=null;return}
+  g.showing=true;blockEdgeClick=true
+  try{chat.setPointerCapture(g.id)}catch{}
+  prepareCard(false)
+  portrait.classList.add('dragging')
+  portrait.inert=true
+ }
+ portrait.style.transform='translate3d(max(0px, calc(100% - '+Math.max(0,dx)+'px)),0,0)'
+},true)
+chat.addEventListener('lostpointercapture',e=>{if(e.target===chat)finishEdge(e)})
+function finishEdge(e){
+ const g=edgeGesture
+ if(!g||g.id!==e.pointerId)return
+ edgeGesture=null
+ if(!g.showing)return
+ const show=e.type==='pointerup'&&g.x-e.clientX>=46&&g.x-e.clientX>Math.abs(g.y-e.clientY)
+ portrait.getBoundingClientRect()
+ portrait.classList.remove('dragging')
+ portrait.style.transform=''
+ portrait.inert=false
+ if(show){
+  chat.inert=true;portrait.classList.add('visible')
+  $('pBack').focus({preventScroll:true})
+ }else closeCard()
+}
+for(const type of ['pointerup','pointercancel'])window.addEventListener(type,finishEdge,true)
+chat.addEventListener('click',e=>{
+ if(blockEdgeClick&&e.detail){blockEdgeClick=false;e.preventDefault();e.stopImmediatePropagation()}
+},true)
+
+// Text fallback in the encrypted envelope keeps older installations in sync.
+// Decode on demand. Only the name and size belong in the compact history.
+function safeFilename(name){
+ return String(name||'').replace(/[\\/:*?"<>|\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,'_').trim().replace(/^\.+/,'').slice(0,180)||'Файл'
+}
+function unpackDocument(m){
+ if(m.kind!=='text'||!m.doc)return
+ const d=m.doc
+ delete m.doc
+ if(typeof d.name!=='string'||typeof d.data!=='string'||!Number.isInteger(d.size)||d.size<=0||
+    d.size>8000000||d.data.length!==4*Math.ceil(d.size/3))return
+ Object.assign(m,{kind:'document',value:d.data,name:safeFilename(d.name),size:d.size,mime:'application/octet-stream',fog:false})
+}
+async function attachmentBlob(m){
+ if(m.file){
+  const parts=await get('film'+m.id)
+  if(!parts||parts.length!==m.file.count)throw Error('Кружок ещё загружается')
+  const decoded=[]
+  await parallel27(parts.length,async i=>{decoded[i]=await fileJob('decrypt',parts[i],m.file,i)})
+  return new Blob(decoded,{type:playbackType(m)})
+ }
+ const id='msg'+m.id,data=await open(id,await get(id))
+ unpackDocument(data)
+ const bytes=await fileJob('decode',data.value)
+ if(m.kind==='document'&&bytes.byteLength!==m.size)throw Error('Не удалось прочитать файл')
+ return new Blob([bytes],{type:m.kind==='document'?'application/octet-stream':playbackType(m)})
+}
+const iconPaths={
+ file:'M6 3h8l5 5v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Zm7 0v6h6M9 13h6m-6 4h4',
+ download:'M12 3v12m-5-5 5 5 5-5M4 16v2a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-2',
+ link:'M10 6 12 4a5.65 5.65 0 0 1 8 8l-3 3a5.65 5.65 0 0 1-8 0m5 3-2 2a5.65 5.65 0 0 1-8-8l3-3a5.65 5.65 0 0 1 8 0',
+ search:'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Zm-2 5.5 5 5',
+ photo:'M7 3h10q4 0 4 4v10q0 4-4 4H7q-4 0-4-4V7q0-4 4-4Zm-4 13 5-5 5 5 3-3 5 5M17 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0',
+ jump:'M9 8 4 13l5 5M4 13h11q5 0 5-5V5',
+ play:'M7 4.5 20 12 7 19.5Z',
+ mist:'M3 9q2-3 6 0t6 0 6 0M3 15q2-3 6 0t6 0 6 0'
+}
+function hubIcon(name){
+ const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),p=document.createElementNS(ns,'path')
+ svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true')
+ p.setAttribute('d',iconPaths[name]);svg.append(p);return svg
+}
+function fileSize(bytes){
+ return bytes<1000?bytes+' Б':bytes<1000000?Math.ceil(bytes/1000)+' КБ':(bytes/1000000).toFixed(1).replace('.',',')+' МБ'
+}
+function documentRow(m,inHub=false){
+ const row=node('div','documentRow'),body=node('span','itemText'),save=node('button','saveFile')
+ body.append(node('b','',m.name),node('span','itemDetail',fileSize(m.size)+(inHub?' · '+itemInfo(m):'')))
+ save.setAttribute('aria-label','Скачать '+m.name);save.append(hubIcon('download'))
+ save.onclick=async()=>{
+  save.disabled=true
+  try{
+   const blob=await attachmentBlob(m)
+   if(!save.isConnected||!messages.has(m.id))return
+   const link=node('a')
+   link.href=URL.createObjectURL(blob);link.download=m.name
+   row.append(link);link.click();link.remove()
+   setTimeout(()=>URL.revokeObjectURL(link.href),60000)
+  }catch{reportItem('Не удалось скачать файл')}
+  finally{save.disabled=false}
+ }
+ if(inHub){
+  const jumpBtn=node('button','fileJump')
+  jumpBtn.append(hubIcon('file'),body);jumpBtn.onclick=()=>jumpFromHub(m.id)
+  row.append(jumpBtn,save)
+ }else row.append(hubIcon('file'),body,save)
+ return row
+}
+
+// The browser works exclusively against the unlocked local history, including
+// rows that haven't been mounted in the conversation. Never index a cover.
+const hub=$('hub'),hubResults=$('hubResults'),hubInput=$('hubInput')
+const hubTabs=[...$('hubTabs').querySelectorAll('button')]
+let hubTab='media',hubTimer,hubRun=0,hubNoticeTimer
+const fold=s=>s.toLowerCase().replace(/ё/g,'е')
+const dayFormat=new Intl.DateTimeFormat('ru',{day:'numeric',month:'short',year:'numeric'})
+const monthFormat=new Intl.DateTimeFormat('ru',{month:'long',year:'numeric'})
+function itemInfo(m){
+ return (m.mine?'Вы':displayName(state.peerName))+' · '+dayFormat.format(m.time)+' · '+messageStamp(m)
+}
+function reportItem(str){
+ if(!hub.open)return warn(str)
+ const notice=$('hubNotice')
+ notice.textContent=str;notice.hidden=false;clearTimeout(hubNoticeTimer)
+ hubNoticeTimer=setTimeout(()=>{notice.hidden=true},2900)
+}
+function fitSheets(){
+ if(actions.open)positionMenu()
+ if(!hub.open&&!editSheet.open)return
+ const v=window.visualViewport,h=v?.height||innerHeight,y=v?.offsetTop||0
+ if(hub.open){
+  const gap=h<400?8:Math.max(10,chatHeader.getBoundingClientRect().bottom+7-y)
+  hub.style.top=(y+gap)+'px'
+  hub.style.maxHeight=Math.min(546,Math.max(132,h-gap-16))+'px'
+ }
+ if(editSheet.open){
+  editSheet.style.top=(y+h/2)+'px'
+  editSheet.style.maxHeight=(h-14)+'px'
+ }
+}
+window.visualViewport?.addEventListener('resize',fitSheets)
+window.visualViewport?.addEventListener('scroll',fitSheets)
+window.addEventListener('resize',fitSheets)
+function jumpFromHub(id){
+ if($('viewer').open)$('viewer').close()
+ hubInput.blur();hub.close()
+ requestAnimationFrame(()=>jump(id).catch(warn))
+}
+$('viewerJump').onclick=()=>jumpFromHub($('viewer').dataset.id)
+$('hubButton').onclick=()=>{
+ if(rec||chatStream.hidden||hub.open)return
+ $('line').blur()
+ quiet();playEpoch++
+ for(const v of visibleRounds)v.pause()
+ hub.showModal()
+ $('hubButton').setAttribute('aria-expanded','true')
+ fitSheets();setHubTab('media')
+}
+function setHubTab(tab){
+ hubTab=tab
+ for(const el of hubTabs)el.setAttribute('aria-pressed',String(tab===el.dataset.tab))
+ $('hubQuery').hidden=tab!=='search'
+ if(tab==='search')hubInput.focus({preventScroll:true})
+ else hubInput.blur()
+ renderHub()
+}
+for(const btn of hubTabs)btn.onclick=()=>setHubTab(btn.dataset.tab)
+hubInput.oninput=()=>{
+ clearTimeout(hubTimer)
+ hubTimer=setTimeout(()=>renderHub(),85)
+}
+hubInput.onkeydown=e=>{
+ if(e.key==='Enter'&&!e.isComposing){e.preventDefault();renderHub();hubInput.blur()}
+}
+hub.onclose=()=>{
+ hubRun++;clearTimeout(hubTimer)
+ clearThumbs();hubResults.replaceChildren();hubInput.value=''
+ $('hubNotice').hidden=true
+ $('hubButton').setAttribute('aria-expanded','false')
+ resumeRounds()
+}
+function refreshHub(changed){
+ if(!hub.open)return
+ if(changed){
+  const kind=changed.kind
+  if(hubTab==='media'?!['photo','clip','video'].includes(kind):hubTab==='files'?kind!=='document':kind!=='text')return
+ }
+ clearTimeout(hubTimer)
+ hubTimer=setTimeout(()=>renderHub(true),130)
+}
+function linkRow(m,{href,label}){
+ const row=node('div','linkRow'),a=node('a','itemText'),jumpBtn=node('button','linkJump')
+ a.href=href;a.target='_blank';a.rel='noopener noreferrer'
+ a.append(node('b','',label),node('span','itemDetail',itemInfo(m)))
+ jumpBtn.setAttribute('aria-label','Перейти к сообщению')
+ jumpBtn.append(hubIcon('jump'));jumpBtn.onclick=()=>jumpFromHub(m.id)
+ row.append(hubIcon('link'),a,jumpBtn)
+ return row
+}
+function matchRow(m,index,length){
+ const row=node('button','matchRow'),snippet=node('span','snippet')
+ const start=Math.max(0,index-33),end=Math.min(m.value.length,index+length+80)
+ snippet.append((start?'…':'')+m.value.slice(start,index),node('mark','',m.value.slice(index,index+length)),
+  m.value.slice(index+length,end)+(end<m.value.length?'…':''))
+ row.append(node('span','itemDetail',itemInfo(m)),snippet)
+ row.onclick=()=>jumpFromHub(m.id)
+ return row
+}
+function emptyHub(title,icon){
+ const box=node('div','hubEmpty')
+ box.append(hubIcon(icon),node('span','',title))
+ hubResults.append(box)
+}
+function* matches(tab,query){
+ const all=Array.from(messages.values())
+ for(let i=all.length-1;i>=0;i--){
+  const m=all[i]
+  if(m.expiry&&m.expiry<=Date.now())continue
+  if(tab==='media'){
+   if(['photo','clip','video'].includes(m.kind))yield {m}
+  }else if(tab==='files'){
+   if(m.kind==='document')yield {m}
+  }else if(m.kind==='text'&&!concealed(m)){
+   if(tab==='links'){
+    for(const link of textLinks(m.value))yield {m,link}
+   }else{
+    const index=fold(m.value).indexOf(query)
+    if(index>=0)yield {m,index}
+   }
+  }
+  if(i%150===0)yield null
+ }
+}
+function renderHub(retain=false){
+ clearTimeout(hubTimer)
+ if(!hub.open)return
+ const run=++hubRun,tab=hubTab,query=fold(hubInput.value.trim()),top=retain?hubResults.scrollTop:0
+ const batchSize=tab==='media'?36:24
+ const initial=retain?Math.max(batchSize,hubResults.querySelectorAll('[data-msg]').length):batchSize
+ clearThumbs();hubResults.replaceChildren()
+ hubResults.dataset.mode=tab
+ hubResults.onscroll=null
+ if(tab==='search'&&!query)return emptyHub('Введите слово или фразу','search')
+ const it=matches(tab,query)
+ let month='',grid,count=0,limit=initial,busy=false,done=false
+ function more(){
+  if(!busy&&!done&&run===hubRun&&hubResults.scrollHeight-hubResults.scrollTop-hubResults.clientHeight<240){
+   limit+=batchSize;batch()
+  }
+ }
+ function batch(){
+  if(!hub.open||run!==hubRun)return
+  busy=true
+  const t=performance.now()
+  while(count<limit){
+   const next=it.next()
+   if(next.done){done=true;break}
+   const item=next.value
+   if(item&&messages.has(item.m.id)){
+    const {m}=item
+    let row
+    if(tab==='media'){
+     const date=monthFormat.format(m.time)
+     if(date!==month){
+      month=date;grid=node('div','thumbGrid')
+      hubResults.append(node('div','groupTitle',month),grid)
+     }
+     row=mediaTile(m);grid.append(row)
+    }else{
+     row=tab==='files'?documentRow(m,true):tab==='links'?linkRow(m,item.link):matchRow(m,item.index,query.length)
+     hubResults.append(row)
+    }
+    row.dataset.msg=m.id;count++
+   }
+   if(performance.now()-t>7){requestAnimationFrame(batch);return}
+  }
+  if(!count){
+   const empty={media:['Пока нет фото и видео','photo'],files:['Пока нет файлов','file'],links:['Пока нет ссылок','link'],search:['Ничего не найдено','search']}
+   emptyHub(...empty[tab])
+  }
+  if(limit===initial)hubResults.scrollTop=top
+  busy=false
+  if(!done)requestAnimationFrame(more)
+ }
+ hubResults.onscroll=more
+ batch()
+}
+
+// Limit reads to two visible or nearly visible tiles. Release the large
+// original as soon as the small preview is drawn. No autoplay in the grid.
+const thumbQueue=new Set(),tiles=new WeakMap()
+let thumbJobs=0
+const tileObserver=new IntersectionObserver(entries=>{
+ for(const {target,isIntersecting} of entries){
+  const item=tiles.get(target)
+  if(!item||!target.isConnected||!hub.open)continue
+  item.near=isIntersecting
+  if(isIntersecting&&!item.loading&&!target.querySelector('canvas'))thumbQueue.add(target)
+  else if(!isIntersecting){
+   thumbQueue.delete(target)
+   target.querySelector('canvas')?.remove()
+  }
+ }
+ pumpThumbs()
+},{root:hubResults,rootMargin:'125px 0px'})
+function clearThumbs(){tileObserver.disconnect();thumbQueue.clear()}
+function pumpThumbs(){
+ while(thumbJobs<2&&thumbQueue.size){
+  const [tile]=thumbQueue
+  thumbQueue.delete(tile)
+  const item=tiles.get(tile)
+  if(!hub.open||!tile.isConnected||!item?.near||item.loading)continue
+  item.loading=true;thumbJobs++
+  drawThumb(tile,item).catch(()=>{}).finally(()=>{
+   item.loading=false;thumbJobs--;pumpThumbs()
+  })
+ }
+}
+async function drawThumb(tile,item){
+ const m=item.m
+ if(m.needsFilm||concealed(m)||!messages.has(m.id))return
+ const photo=m.kind==='photo'
+ const src=node(photo?'img':'video')
+ if(!photo){src.muted=true;src.playsInline=true;src.preload='auto'}
+ const blob=await attachmentBlob(m)
+ if(!tile.isConnected||!item.near||!hub.open)return
+ // WebKit can paint a transparent frame for a detached video, even
+ // after loadeddata. Attach it just for decoding, without starting playback.
+ if(!photo){src.className='thumbSource';src.setAttribute('aria-hidden','true');tile.append(src)}
+ const url=URL.createObjectURL(blob)
+ try{
+  await new Promise((resolve,reject)=>{
+   const timer=setTimeout(()=>reject(Error()),3500)
+   src.onerror=()=>{clearTimeout(timer);reject(Error())}
+   src[photo?'onload':'onloadeddata']=()=>{clearTimeout(timer);resolve()}
+   src.src=url
+  })
+  if(!item.near||!tile.isConnected||!hub.open)return
+  const canvas=node('canvas')
+  const w=photo?src.naturalWidth:src.videoWidth,h=photo?src.naturalHeight:src.videoHeight,d=Math.min(w,h)
+  if(!d)return
+  canvas.width=canvas.height=Math.min(300,d)
+  const ctx=canvas.getContext('2d')
+  ctx.drawImage(src,(w-d)/2,(h-d)/2,d,d,0,0,canvas.width,canvas.height)
+  tile.prepend(canvas)
+ }finally{
+  src.onerror=src.onload=src.onloadeddata=null
+  src.removeAttribute('src');if(!photo){src.load();src.remove()}
+  URL.revokeObjectURL(url)
+ }
+}
+function mediaTile(m){
+ const sealed=concealed(m)
+ const tile=node('button','mediaTile'+(m.kind==='video'?' roundTile':''))
+ tile.setAttribute('aria-label',excerpt(m)+' · '+itemInfo(m))
+ tile.append(hubIcon(sealed?'mist':'photo'))
+ if(m.kind!=='photo'){
+  const badge=node('span','playBadge');badge.append(hubIcon('play'));tile.append(badge)
+ }
+ if(!sealed){tiles.set(tile,{m});tileObserver.observe(tile)}
+ tile.onclick=async()=>{
+  if(!messages.has(m.id))return
+  if(sealed||m.needsFilm)return jumpFromHub(m.id)
+  if(tile.disabled)return
+  tile.disabled=true
+  try{
+   const blob=await attachmentBlob(m)
+   if(hub.open&&tile.isConnected)inspect(m,blob)
+  }catch{reportItem('Не удалось открыть вложение')}
+  finally{tile.disabled=false}
+ }
+ return tile
+}
