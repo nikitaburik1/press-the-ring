@@ -42,7 +42,7 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 38')
+ updateNote('Приложение обновлено · версия 39')
  history.replaceState(null,'',location.pathname)
 }
 // The relay token is short-lived. A 401 must not tear down the page, a draft
@@ -2874,11 +2874,13 @@ hub.onclose=()=>{
  $('hubButton').setAttribute('aria-expanded','false')
  resumeRounds()
 }
+// clip is a regular video. The video kind is reserved for round messages.
+const isHubMedia=kind=>kind==='photo'||kind==='clip'
 function refreshHub(changed){
  if(!hub.open)return
  if(changed){
   const kind=changed.kind
-  if(hubTab==='media'?!['photo','clip','video'].includes(kind):hubTab==='files'?kind!=='document':kind!=='text')return
+  if(hubTab==='media'?!isHubMedia(kind):hubTab==='files'?kind!=='document':kind!=='text')return
  }
  clearTimeout(hubTimer)
  hubTimer=setTimeout(()=>renderHub(true),130)
@@ -2912,7 +2914,7 @@ function* matches(tab,query){
   const m=all[i]
   if(m.expiry&&m.expiry<=Date.now())continue
   if(tab==='media'){
-   if(['photo','clip','video'].includes(m.kind))yield {m}
+   if(isHubMedia(m.kind))yield {m}
   }else if(tab==='files'){
    if(m.kind==='document')yield {m}
   }else if(m.kind==='text'&&!concealed(m)){
@@ -3046,7 +3048,7 @@ async function drawThumb(tile,item){
 }
 function mediaTile(m){
  const sealed=concealed(m)
- const tile=node('button','mediaTile'+(m.kind==='video'?' roundTile':''))
+ const tile=node('button','mediaTile')
  tile.setAttribute('aria-label',excerpt(m)+' · '+itemInfo(m))
  tile.append(hubIcon(sealed?'mist':'photo'))
  if(m.kind!=='photo'){

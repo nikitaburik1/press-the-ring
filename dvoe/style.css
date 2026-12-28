@@ -501,9 +501,7 @@ dialog.fadeSheet::backdrop{animation:fadeOut .17s forwards}
 #hub .mediaTile{display:grid;place-items:center;aspect-ratio:1;position:relative;overflow:hidden;background:#ffffff13;border-radius:12px;isolation:isolate}
 .mediaTile>svg{opacity:.65}
 .mediaTile canvas{position:absolute;inset:0;width:100%;height:100%;z-index:1;animation:arrive .15s}
-#hub .roundTile{border-radius:50%}
 .playBadge{position:absolute;left:6px;bottom:6px;width:24px;height:24px;border-radius:50%;background:#0007;display:grid;place-items:center;z-index:2}
-.roundTile .playBadge{left:calc(50% - 12px)}
 .playBadge svg{width:14px;height:14px;fill:currentColor}
 #viewerJump{left:15px;top:calc(10px + env(safe-area-inset-top));width:44px;height:44px;z-index:2}
 #viewerBody>.roundView{width:min(90vw,65dvh);aspect-ratio:1;border-radius:50%;object-fit:cover}
