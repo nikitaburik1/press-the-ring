@@ -80,10 +80,6 @@ main:has(#gate:not([hidden])){height:auto;min-height:100dvh;overflow:visible}
 .remember{display:flex;align-items:center;gap:8px;margin:0 0 4px;line-height:1.35}
 #remember{width:19px;height:19px;accent-color:#6145cf;margin:0;flex:none}
 .risk{font-size:13px;text-align:left;margin:0 0 15px 27px}
-#sessionMenu{box-sizing:border-box;border:0;border-radius:26px;padding:24px;color:inherit;width:min(90vw,360px);text-align:center}
-#sessionMenu h2{margin:0 0 8px;font-size:16px;font-weight:600}
-#sessionMenu::backdrop{background:#1d123d66}
-#sessionMenu button{width:100%;margin:4px 0;font-size:15px}
 #forget{background:#fff0f3;color:#b11a43}
 #dismissMenu{background:#eee9ff;color:#4c32ad}
 #actions{border:0;border-radius:22px;padding:18px;width:min(340px,92vw);max-height:85dvh;color:#25203e;background:#fff;box-shadow:0 12px 42px #24144424}
@@ -181,12 +177,6 @@ input::placeholder,#line::placeholder{color:#eee;opacity:.93}
 #chat header{padding-inline:90px;text-align:center}
 #who{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #status{line-height:1.28}
-#presenceCard{width:min(90vw,340px);border:0;border-radius:26px;color:white;background:#181818bb;-webkit-backdrop-filter:blur(19px);backdrop-filter:blur(19px);padding:26px;text-align:center}
-#presenceCard::backdrop{background:#0003}
-#presenceCard h2{margin:0 0 10px;font-size:21px;overflow-wrap:anywhere}
-#presenceLabel{margin:0 0 5px}
-#presenceTime{font-size:23px;font-variant-numeric:tabular-nums}
-#closePresence{width:100%;margin-top:20px;border-radius:24px}
 #chat #stream .msg.mediaMessage{padding:0;max-width:96%;background:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;line-height:1.25}
 .mediaMessage>.quote{width:0;min-width:100%;background:#0004}
 .mediaMessage>.attachment{border:0;width:auto;height:auto;max-width:min(74vw,365px);max-height:49dvh;object-fit:contain;display:block;border-radius:17px;background:transparent}
@@ -201,9 +191,8 @@ input::placeholder,#line::placeholder{color:#eee;opacity:.93}
 #peerAvatar{position:absolute;right:13px;bottom:12px;width:42px;height:42px;border-radius:50%;font-size:20px;touch-action:manipulation}
 .gleam img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
 .gleam::after{content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:inset 1px 1.5px 2px #ffffffe8,inset -1px -2px 3px #d8f4ff99,inset 0 0 10px #ffffff42}
-.gleam::before{content:'';position:absolute;inset:0;pointer-events:none;z-index:2;border-radius:inherit;background:radial-gradient(circle 65px at var(--gx) var(--gy),#ffffffaa,transparent);opacity:0;transition:opacity .32s}
+.gleam::before{content:'';position:absolute;inset:0;pointer-events:none;z-index:2;border-radius:inherit;background:radial-gradient(circle 65px at var(--gx) var(--gy),#ffffff52,transparent);opacity:0;transition:opacity .32s}
 .gleam.glow::before{opacity:.88;transition:opacity .06s}
-#myName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #portrait{padding:0;position:fixed;inset:0;z-index:6;isolation:isolate;touch-action:none;user-select:none;-webkit-user-select:none;overflow:hidden;color:#383251;background:radial-gradient(ellipse at 3% 12%,#ffe4ee,transparent 59%),radial-gradient(ellipse at 98% 43%,#c7e9ff,transparent 57%),radial-gradient(ellipse at 55% 93%,#f7d8ed,transparent 56%),linear-gradient(135deg,#d9d3ef,#b6a4df);transform:translateX(100%);transition:transform .32s cubic-bezier(.22,.75,.19,1)}
 #portrait.visible{transform:translateX(0)}
 #portrait::before,#portrait::after{content:'';position:absolute;z-index:-1;pointer-events:none;width:118%;height:62%;border-radius:49% 51% 58% 42%;transform:rotate(-32deg);bottom:-22%;left:-24%;box-shadow:inset -7px 4px 7px #fff9,inset -21px 12px 24px #9ca2e587,inset -45px 31px 41px #e9fcffcf,0 -10px 24px #ad94cf60,0 -2px 3px #ffffffb8;background:linear-gradient(140deg,#d4e4ff88,#f8bbdf80 60%,#9fb6fdaa);filter:blur(2px)}
@@ -221,11 +210,6 @@ input::placeholder,#line::placeholder{color:#eee;opacity:.93}
 .compact #portraitPhoto::after{background:none}
 .compact #cardName{text-align:center;bottom:45%;color:#373150;text-shadow:none}
 #portrait.dragging,#portrait.dragging #portraitPhoto,#portrait.dragging #cardName{transition:none}
-#dock{position:absolute;bottom:calc(26px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:flex;align-items:center;justify-content:space-evenly;width:min(64vw,246px);padding:7px;overflow:hidden;background-color:color-mix(in srgb,var(--tone) 48%,transparent);transition:background-color .65s}
-#dock #bell,#dock #wall{position:relative;inset:auto;width:48%;height:54px;color:#40385e;padding:0;border-radius:32px}
-#dock svg{width:26px;height:26px;stroke-width:1.65}
-#dock #bell[aria-pressed=true]{color:#7240be}
-#dock::after{background:linear-gradient(#fff7,#fff7) center/1px 26px no-repeat}
 main:has(#paper[open]) #portrait{visibility:hidden}
 #profileEditor{margin:auto auto max(18px,env(safe-area-inset-bottom));padding:22px;color:#383251;background-color:#f6eeffdc;border-radius:29px;width:min(92vw,390px)}
 #profileEditor::backdrop{background:#33235a22}
@@ -344,30 +328,26 @@ main:has(#paper[open]) #portrait{visibility:hidden}
 #compose #line{user-select:text;-webkit-user-select:text;-webkit-touch-callout:default;touch-action:auto}
 #compose #draftBox{overflow:visible}
 
-#dock{width:min(78vw,300px)}
-#dock #bell,#dock #wall,#dock #fontButton{width:33.333%}
-#dock #fontButton{height:54px;padding:0;background:none;color:#40385e;font-size:23px;font-weight:500;letter-spacing:-1px}
-#dock::after{background:linear-gradient(#fff8,#fff8) 34% center/1px 26px no-repeat,linear-gradient(#fff8,#fff8) 66% center/1px 26px no-repeat}
 #stream .msg,.examples .msg{font-size:var(--chatSize,16px)}
 #stream .msg>.quote{font-size:max(11px,calc(var(--chatSize,16px)*.75))}
 #stream .msg>.quote b{font-size:max(10px,calc(var(--chatSize,16px)*.6875))}
 #fontSheet{width:min(94vw,420px);padding:18px;margin:auto auto max(14px,env(safe-area-inset-bottom));border:0;border-radius:32px;background:linear-gradient(145deg,#272334ec,#242132dc);color:white;-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);box-shadow:inset 0 1px 1px #fff5,0 12px 45px #251d473d;animation:menuIn .22s}
-#fontSheet::backdrop{background:#15102355}
+#fontSheet::backdrop{background:#0003}
 .fontNav{display:grid;grid-template-columns:44px 1fr 44px;align-items:center}
 #fontTitle{font-size:17px;text-align:center;margin:0}
 #fontSheet button{color:white;background:#ffffff16;border-radius:25px}
 #fontBack{display:grid;place-items:center;width:44px;height:44px;padding:0}
 .examples{margin:18px 0;min-height:145px;display:flex;flex-direction:column;justify-content:center}
 .examples .msg{background:#ffffff17;color:white;margin-block:4px;line-height:1.26}
-.examples .mine{background:linear-gradient(115deg,#c5afff52,#f7bdd646)}
+.examples .mine{background:#ffffff26}
 .fontScale{display:flex;gap:12px;align-items:center;border-radius:23px;background:#ffffff15;padding:6px 15px;margin:0 0 12px;font-weight:500;color:#fff9}
 .fontScale span:last-child{font-size:25px}
 #fontRange{appearance:none;-webkit-appearance:none;min-width:0;height:46px;background:transparent;padding:0;margin:0;touch-action:pan-y}
-#fontRange::-webkit-slider-runnable-track{height:5px;border-radius:6px;background:#ddd5f18c}
+#fontRange::-webkit-slider-runnable-track{height:5px;border-radius:6px;background:#ffffff66}
 #fontRange::-webkit-slider-thumb{-webkit-appearance:none;width:30px;height:23px;margin-top:-9px;border-radius:15px;background:white;box-shadow:0 2px 6px #0004}
-#fontRange::-moz-range-track{height:5px;background:#ddd5f18c}
+#fontRange::-moz-range-track{height:5px;background:#ffffff66}
 #fontRange::-moz-range-thumb{width:30px;height:23px;background:white;border-radius:15px}
-#fontSheet #fontReset{width:100%;font-size:14px;color:#ded2ff;font-weight:500}
+#fontSheet #fontReset{width:100%;font-size:14px;color:#ffffffde;font-weight:500}
 .circleMessage.transferring::before{content:'';position:absolute;inset:calc(50% - 13px) auto auto calc(50% - 13px);width:22px;height:22px;border:2px solid #ffffff44;border-top-color:white;border-radius:50%;pointer-events:none;animation:refreshSpin 1s linear infinite}
 
 /* both 29 — account card */
@@ -388,7 +368,7 @@ dialog.fadeSheet::backdrop{animation:fadeOut .17s forwards}
 }
 #portrait::before,#portrait::after{content:none}
 #portrait .pNav{width:min(100%,480px);margin:0}
-#portrait .pNav button,#portrait #dock{color:white;background:linear-gradient(115deg,#ece2ff34,#cfdeff13),#16141e55;box-shadow:inset 0 1px 1px #fff5,inset 0 -1px 1px #dce8ff29,0 6px 22px #0001}
+
 .profileGlass{
  --diameter:min(55vw,28dvh,224px);
  width:min(100%,372px);margin:auto 0;position:relative;text-align:center;
@@ -410,7 +390,7 @@ dialog.fadeSheet::backdrop{animation:fadeOut .17s forwards}
 #accountControls #forget{background:#a9384945;color:#ffdcdf}
 #portrait #dock{position:relative;inset:auto;transform:none;flex:none}
 #portrait #dock button{color:white}
-#portrait #dock #bell[aria-pressed=true]{color:#e5cdff}
+
 @media(max-height:680px){
  #portrait{gap:8px;padding-block:calc(env(safe-area-inset-top) + 6px) calc(env(safe-area-inset-bottom) + 8px)}
  .profileGlass{--diameter:min(36vw,22dvh);padding:16px}
@@ -462,8 +442,8 @@ dialog.fadeSheet::backdrop{animation:fadeOut .17s forwards}
 #chat:has(#options:not([hidden])) #toEnd{display:none}
 #hubButton,#toEnd,#viewerJump{
  display:grid;place-items:center;position:absolute;color:#fff;padding:0;border-radius:50%;
- background:linear-gradient(139deg,#faf7ff30,#d7e4ff0d 61%,#ffffff19),#17151f36;
- box-shadow:inset .5px 1px 1px #fff5,inset 0 -1px 1px #dce8ff26,0 4px 14px #0001;
+ background:linear-gradient(155deg,#ffffff21,#ffffff06 60%,#ffffff14),#10101042;
+ box-shadow:inset .5px 1px 1px #fff5,inset 0 -1px 1px #ffffff35,0 4px 14px #0001;
  touch-action:manipulation;transition:scale .16s cubic-bezier(.22,1.3,.4,1)
 }
 #hubButton{right:62px;bottom:14px;width:38px;height:38px}
@@ -491,14 +471,14 @@ dialog.fadeSheet::backdrop{animation:fadeOut .17s forwards}
 #hub,#editSheet{
  position:fixed;inset:auto 0;margin:0 auto;width:min(430px,calc(100vw - 24px));max-width:none;
  border:0;border-radius:28px;outline:none;padding:10px;color:white;color-scheme:dark;
- background:radial-gradient(130% 85% at 0% 0%,#efe6ff20,transparent 58%),linear-gradient(140deg,#211f2a9c,#15141ca8);
- box-shadow:inset .5px 1px 1px #fff5,inset -.5px -1px 1px #cee8ff2b,0 16px 46px #05041342;
+ background:linear-gradient(145deg,#ffffff12,transparent 55%),#181818a3;
+ box-shadow:inset .5px 1px 1px #fff5,inset -.5px -1px 1px #ffffff31,0 16px 46px #05041342;
  -webkit-backdrop-filter:blur(23px) saturate(1.16) brightness(.84);backdrop-filter:blur(23px) saturate(1.16) brightness(.84)
 }
 #hub[open]{display:flex;flex-direction:column;overflow:hidden;transform-origin:83% top}
 #hub[open]:not(.fadeSheet),#editSheet[open]:not(.fadeSheet){animation:unfoldHub .2s cubic-bezier(.25,.97,.4,1.12)}
 @keyframes unfoldHub{from{opacity:0;transform:translateY(-7px) scale(.93)}}
-#hub::backdrop,#editSheet::backdrop{background:#09071030;animation:arrive .16s}
+#hub::backdrop,#editSheet::backdrop{background:#0002;animation:arrive .16s}
 #hub button,#editSheet button,.documentRow button{
  color:inherit;background:transparent;margin:0;min-width:0;padding:0;transition:background-color .15s,scale .16s
 }
@@ -508,7 +488,7 @@ dialog.fadeSheet::backdrop{animation:fadeOut .17s forwards}
 #hubTabs button[aria-pressed=true]{color:white;background:#ffffff25;box-shadow:inset 0 1px 1px #ffffff42,0 2px 6px #0001}
 #hubTabs svg{width:20px;height:20px;stroke-width:2}
 #hubQuery{margin:8px 0 1px}
-#hubInput,#editValue{border:0;background:#09081038;box-shadow:inset 0 .5px 1px #0001;outline:none;border-radius:20px;color:white;line-height:1.35;padding:10px 15px}
+#hubInput,#editValue{border:0;background:#11111138;box-shadow:inset 0 .5px 1px #0001;outline:none;border-radius:20px;color:white;line-height:1.35;padding:10px 15px}
 #hubInput::placeholder{color:#ffffffa8}
 #hubInput:focus,#editValue:focus{box-shadow:inset 0 0 0 1px #ffffff3d}
 #hubResults{margin-top:5px;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#fff3 transparent;overflow-anchor:none}
@@ -538,7 +518,7 @@ dialog.fadeSheet::backdrop{animation:fadeOut .17s forwards}
 #hub .matchRow{flex-direction:column;align-items:stretch;gap:4px;justify-content:center}
 .matchRow .itemDetail{margin:0}
 .snippet{display:-webkit-box;white-space:normal;overflow-wrap:anywhere;-webkit-line-clamp:3;-webkit-box-orient:vertical;font-size:15px;font-weight:400}
-.snippet mark{border-radius:4px;color:#fff;background:#d3bcff61}
+.snippet mark{border-radius:4px;color:#fff;background:#ffffff38}
 .docMessage{width:min(80vw,318px)}
 .documentRow .saveFile,#hub .saveFile,#hub .linkJump{display:grid;place-items:center;width:40px;height:40px;border-radius:50%;background:#ffffff14;flex:none}
 .documentRow .saveFile svg,#hub .linkJump svg{width:19px;height:19px}
@@ -558,3 +538,118 @@ dialog.fadeSheet::backdrop{animation:fadeOut .17s forwards}
 #editError{font-size:13px;color:#ffd9e0;margin:8px 4px 0}
 #hub .thumbSource{position:absolute;inset:0;width:4px;height:4px;opacity:0;pointer-events:none}
 #stream .msg a{-webkit-touch-callout:none}
+
+/* Monochrome frosted controls. Highlights fade towards the sides. */
+#chat,#portrait,.quickGlass,#profileEditor,#fontSheet{
+ --frost:linear-gradient(148deg,#ffffff19,transparent 58%,#ffffff07),#1919199c;
+ --edge:inset 0 1px 1px #ffffff57,inset 0 -1px 1px #ffffff27,0 6px 21px #0000001c;
+ --lens:linear-gradient(165deg,#fff2,#ffffff08 55%,#ffffff19),#10101038
+}
+#sessionMenu,#presenceCard,#portrait #dock,#profileEditor,#fontSheet{
+ color:#fff;background:var(--frost);box-shadow:var(--edge);
+ -webkit-backdrop-filter:blur(24px) saturate(.72) brightness(.77);
+ backdrop-filter:blur(24px) saturate(.72) brightness(.77)
+}
+#sessionMenu,#presenceCard{
+ position:fixed;inset:auto;margin:0;width:min(224px,calc(100vw - 20px));padding:6px;border:0;border-radius:23px;
+ text-align:left;overflow:hidden;transform-origin:20px 0;outline:none
+}
+.quickGlass[open]:not(.fadeSheet){animation:unfoldHub .18s cubic-bezier(.2,.88,.34,1.12)}
+.quickGlass::backdrop,#profileEditor::backdrop{background:#0002}
+.quickGlass svg,#portrait :is(.pNav,#accountControls,#dock) svg,#hubButton svg,#toEnd svg{
+ width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;flex:none
+}
+.menuCap,.statusLine,#sessionMenu .quickItem{display:flex;align-items:center}
+.menuCap{height:33px;padding-left:13px;justify-content:space-between}
+#menuTitle{font-size:12px;line-height:1;font-weight:500;letter-spacing:.25px;color:#fffb;outline:none;margin:0}
+#sessionMenu button,#presenceCard button{
+ background:none;color:#fff;margin:0;padding:0;outline-offset:-3px;
+ transition:background-color .14s,scale .16s;touch-action:manipulation
+}
+#sessionMenu .miniClose,#presenceCard .miniClose{
+ display:grid;place-items:center;position:relative;width:38px;height:38px;flex:none;border-radius:50%;color:#fffd
+}
+.miniClose::before{content:'';position:absolute;inset:6px;border-radius:50%;background:#ffffff14;box-shadow:inset 0 1px 1px #fff2}
+.quickGlass .miniClose svg{width:15px;height:15px;stroke-width:2}
+#sessionMenu .quickItem{gap:9px;width:100%;height:44px;padding:0 10px 0 6px;font-size:14px;font-weight:440;border-radius:17px}
+#sessionMenu #myName{background:#ffffff10;font-weight:560}
+#myHandle,#presenceName{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.quickGlass .miniIcon{display:grid;place-items:center;flex:none;width:29px;height:29px;color:#fffffff2}
+.quickGlass .go{margin-left:auto;width:14px;height:14px;opacity:.5;stroke-width:2}
+#sessionMenu .quickItem:active,.quickGlass .miniClose:active{background-color:#fff2;scale:.97}
+#presenceCard{width:min(244px,calc(100vw - 20px));padding:10px 5px 10px 12px}
+.statusLine{gap:10px;min-height:48px}
+.statusLine>div{flex:1;min-width:0}
+.statusLine .miniIcon{width:34px;height:34px;border-radius:50%;background:#fff1;box-shadow:inset 0 1px 1px #fff2}
+#presenceName{font-size:15px;line-height:1.25;font-weight:590;margin:0 0 2px}
+#presenceLabel{font-size:12px;line-height:1.4;color:#fffc;margin:0}
+#presenceTime{font-size:14px;font-weight:510;line-height:1.45;font-variant-numeric:tabular-nums}
+#presenceTime:empty{display:none}
+#portrait #dock{
+ display:flex;align-items:center;justify-content:space-between;padding:3px 7px;
+ border-radius:40px;width:min(184px,80vw);height:50px;isolation:isolate;overflow:hidden
+}
+#portrait #dock button{
+ display:grid;place-items:center;position:relative;inset:auto;width:46px;height:44px;
+ padding:0;background:transparent;border-radius:50%;touch-action:manipulation
+}
+#portrait #dock svg{width:21px;height:21px;opacity:.9}
+#portrait #dock #fontButton svg{width:23px;height:23px}
+#portrait #dock button::before{
+ content:'';position:absolute;inset:3px 4px;z-index:-1;border-radius:50%;
+ background:#ffffff20;box-shadow:inset 0 1px 1px #fff3,0 2px 6px #0001;opacity:0;
+ transition:opacity .15s,scale .18s;scale:.84
+}
+#portrait #dock button:is(:active,[aria-pressed=true])::before{opacity:1;scale:1}
+#portrait #dock::after{box-shadow:inset .5px 0 1px #ffffff14}
+#portrait #dock::before{opacity:0;background:radial-gradient(circle 48px at var(--gx) var(--gy),#ffffff36,transparent)}
+#portrait #dock.glow::before{opacity:1}
+#portrait .pNav button,#hubButton,#toEnd,#peerAvatar,#portrait #portraitPhoto{
+ background:var(--lens);box-shadow:var(--edge);color:white;text-shadow:0 1px 5px #0003
+}
+#portrait .pNav button{display:grid;place-items:center;width:40px;height:40px;padding:0}
+#portrait .pNav svg{width:19px;height:19px}
+#portrait #pBack svg{width:21px;height:21px}
+#portraitPhoto::after,#peerAvatar::after{box-shadow:inset 0 1px 1px #ffffff73,inset 0 -1px 1px #fff3}
+#hubButton svg{width:21px;height:21px}
+#hubButton[aria-expanded=true]{background:#ffffff2e}
+#toEnd svg{width:21px;height:21px;stroke-width:2.1}
+#portrait .profileGlass{
+ background:linear-gradient(142deg,#ffffff11,transparent 60%,#ffffff08),#16161655;
+ background-color:color-mix(in srgb,var(--tone) 5%,#15151559);
+ box-shadow:var(--edge)
+}
+#portrait #accountControls{gap:6px;margin-top:18px}
+#accountControls button{min-height:44px;padding:8px;font-size:14px;font-weight:500;background:#ffffff16}
+#portrait #accountControls svg{width:17px;height:17px}
+#accountControls #forget{background:#0001;color:#ffe4df}
+#profileForm label,#profileForm input,#profileForm small,#profileForm button{color:#fff}
+#profileForm small{color:#fffc}
+#profileForm input,#profileForm button{background:#ffffff17}
+#profileForm #saveCard{background:#fff;color:#191919}
+#fontSheet #fontReset{font-size:13px;padding:12px}
+#fontSheet .examples{min-height:110px;margin:12px 0}
+#fontSheet .fontScale{padding-block:0}
+#fontTitle{font-size:15px}
+@media(min-height:491px){
+ #portrait .profileGlass{width:min(100%,324px);padding:22px 18px 17px;border-radius:32px;--diameter:min(52vw,25dvh,196px)}
+ #portrait .profileGlass #cardName{margin-top:14px;font-size:22px}
+ #portrait .pNav{width:min(100%,344px)}
+}
+@media(max-height:550px){
+ #portrait .profileGlass{padding-block:10px;--diameter:min(34vw,21dvh)}
+ #portrait #accountControls{margin-top:6px}
+ #portrait .profileGlass #cardName{margin-top:6px;font-size:18px}
+ #portrait{overflow-y:auto}
+}
+@media(prefers-reduced-motion:reduce){
+ .quickGlass[open],#portrait #dock button::before{animation:none!important;transition:none}
+}
+/* Extra contrast over text when the browser omits backdrop blur. */
+#sessionMenu,#presenceCard,#fontSheet,#profileEditor{background-color:#191919d9}
+#portrait #dock{background-color:#19191983}
+#portrait .profileGlass{background-color:color-mix(in srgb,var(--tone) 4%,#15151577)}
+:is(.quickGlass,#portrait,#fontSheet,#profileEditor,#paper,#hub) button:focus-visible{
+ outline:1px solid #ffffff73;outline-offset:-3px
+}
+#portrait .pNav button:active{scale:.93}

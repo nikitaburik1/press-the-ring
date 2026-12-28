@@ -42,7 +42,7 @@ $('refresh').onclick=async e=>{
  }
 }
 if(new URLSearchParams(location.search).has('reload')){
- updateNote('Приложение обновлено · версия 36')
+ updateNote('Приложение обновлено · версия 37')
  history.replaceState(null,'',location.pathname)
 }
 // The relay token is short-lived. A 401 must not tear down the page, a draft
@@ -376,7 +376,7 @@ function renderPresence(){
  time.textContent=date+d.toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
 }
 $('fromMenu').onclick=()=>{
- $('sessionMenu').close();renderPresence();$('presenceCard').showModal();sync()
+ $('sessionMenu').close();renderPresence();$('presenceCard').showModal();placeQuickMenu();sync()
 }
 $('closePresence').onclick=()=>dismissSheet($('presenceCard'))
 function noteExit(signOut=false){
@@ -420,7 +420,21 @@ for(const sheet of document.querySelectorAll('dialog:not(#viewer)')){
  },true)
  sheet.addEventListener('cancel',e=>{e.preventDefault();dismissSheet(sheet)})
 }
-$('settings').onclick=()=>$('sessionMenu').showModal()
+function placeQuickMenu(){
+ const r=$('settings').getBoundingClientRect()
+ const v=window.visualViewport
+ for(const sheet of [$('sessionMenu'),$('presenceCard')]){
+  if(!sheet.open)continue
+  const bottom=(v?.offsetTop||0)+(v?.height||innerHeight)-8
+  sheet.style.top=Math.max((v?.offsetTop||0)+6,Math.min(r.bottom+17,bottom-sheet.offsetHeight))+'px'
+  sheet.style.left=Math.max(8,Math.min(r.left+5,innerWidth-sheet.offsetWidth-8))+'px'
+ }
+}
+window.addEventListener('resize',placeQuickMenu)
+window.visualViewport?.addEventListener('resize',placeQuickMenu)
+$('settings').onclick=()=>{
+ $('sessionMenu').showModal();placeQuickMenu()
+}
 $('dismissMenu').onclick=()=>dismissSheet($('sessionMenu'))
 $('forget').onclick=async()=>{
  if(!ownView||portrait.hidden)return
@@ -2480,7 +2494,7 @@ function drawCard(c){
 function refreshCards(){
  const other=cardFor(false)
  $('who').textContent=other.name
- $('myName').textContent='@'+cardFor(true).name
+ $('myHandle').textContent='@'+cardFor(true).name
  avatar($('peerAvatar'),other)
  if(!portrait.hidden&&!editor.open)drawCard(cardFor(ownView))
  if($('presenceCard').open)renderPresence()
